@@ -120,6 +120,55 @@ MAJOR = ('motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary
 MAJOR_ONLY = False
 
 
+# Waiting time per stop (seconds): averages over green and red, light and heavy traffic.
+SIGNAL_S = 20          # highway=traffic_signals
+CROSSING_S = 8         # signalled pedestrian crossing (highway=crossing + crossing=traffic_signals)
+STOP_S = 8             # highway=stop
+JUNCTION_S = 5         # any junction on a town road (primary and below; not at a light or stop sign)
+SAME_STOP_M = 60       # delay nodes closer than this along the way are one stop (divided-road crossings)
+
+
+def node_delays(roads_pbf, opl):
+    """OSM node id → waiting seconds, for lights, stop signs and signalled crossings on the roads."""
+    run('osmium', 'tags-filter', '--overwrite', '-f', 'opl', '-o', opl, roads_pbf,
+        'n/highway=traffic_signals,stop,crossing')
+    out = {}
+    with open(opl, encoding='utf-8') as f:
+        for line in f:
+            if not line.startswith('n'):
+                continue
+            parts = line.rstrip('\n').split(' ')
+            tags = {}
+            for p in parts:
+                if p.startswith('T'):
+                    tags = parse_tags(p[1:])
+            hw = tags.get('highway')
+            sec = SIGNAL_S if hw == 'traffic_signals' else STOP_S if hw == 'stop' else \
+                CROSSING_S if hw == 'crossing' and tags.get('crossing') == 'traffic_signals' else 0
+            if sec:
+                out[int(parts[0][1:])] = sec
+    return out
+
+
+def piece_delay(piece, delays):
+    """Waiting along a piece travelled first → last node (the first node belongs to the previous piece):
+    (seconds, 1 if the last node is a stop). Stops within SAME_STOP_M of the previous one count once,
+    including across a short piece between the two halves of a divided road."""
+    total = 0.0; last = None; along = 0.0; end = 0
+    if piece[0][0] in delays:
+        last = 0.0
+    for k in range(1, len(piece)):
+        along += haversine(piece[k - 1][1], piece[k - 1][2], piece[k][1], piece[k][2])
+        sec = delays.get(piece[k][0])
+        if sec:
+            if last is None or along - last > SAME_STOP_M:
+                total += sec
+            last = along
+            if k == len(piece) - 1:
+                end = 1
+    return total, end
+
+
 def largest_scc(nv, seg_from, seg_to, seg_oneway):
     """Vertices of the largest strongly connected component (iterative Kosaraju), as a bytearray mask."""
     fwd = [[] for _ in range(nv)]; back = [[] for _ in range(nv)]
@@ -178,6 +227,8 @@ def main():
     run('osmium', 'tags-filter', '--overwrite', '-o', roads_pbf, pbf, 'w/highway=' + ','.join(CLASSES))
     run('osmium', 'add-locations-to-ways', '--overwrite', '-f', 'opl', '-o', roads_opl, roads_pbf)
     run('osmium', 'tags-filter', '--overwrite', '-f', 'opl', '-o', places_opl, pbf, 'n/place=' + ','.join(PLACE_TYPES))
+    delays = node_delays(roads_pbf, os.path.join(work, 'delays.opl'))
+    print(f'   {len(delays)} traffic lights / stop signs / signalled crossings')
 
     # ---- 2. Find intersections: nodes used by >1 way, plus way endpoints ----
     print('2. finding intersections')
@@ -207,6 +258,10 @@ def main():
     seg_len = array.array('f')
     seg_time = array.array('f')  # seconds, forward travel
     seg_oneway = array.array('b')  # 0 both, 1 forward only, -1 backward only
+    # Waiting at traffic lights and stop signs along each piece (seconds), each way, and whether the
+    # piece ends (that way) at one (then the junction delay below isn't added on top).
+    seg_pen_f, seg_pen_b = array.array('f'), array.array('f')
+    seg_endsig = array.array('B')   # bit 0: forward end node has a delay, bit 1: backward end node
     seg_from, seg_to = array.array('I'), array.array('I')
     seg_shape_off = array.array('I', [0])
     shape = array.array('i')   # lat/lon E6 pairs
@@ -256,6 +311,9 @@ def main():
                     seg_name.append(nid_label)
                     seg_len.append(length)
                     seg_time.append(length / speed)
+                    pf, ef = piece_delay(piece, delays)
+                    pb, eb = piece_delay(piece[::-1], delays)
+                    seg_pen_f.append(pf); seg_pen_b.append(pb); seg_endsig.append(ef | (eb << 1))
                     seg_oneway.append(oneway)
                     seg_from.append(a)
                     seg_to.append(b)
@@ -295,6 +353,7 @@ def main():
             new_off.append(len(new_shape) // 2)
         seg_class, seg_name, seg_len, seg_time, seg_oneway = (pick(seg_class, 'B'), pick(seg_name, 'I'),
             pick(seg_len, 'f'), pick(seg_time, 'f'), pick(seg_oneway, 'b'))
+        seg_pen_f, seg_pen_b, seg_endsig = pick(seg_pen_f, 'f'), pick(seg_pen_b, 'f'), pick(seg_endsig, 'B')
         seg_from = array.array('I', (remap[seg_from[s_]] for s_ in kept))
         seg_to = array.array('I', (remap[seg_to[s_]] for s_ in kept))
         shape, seg_shape_off = new_shape, new_off
@@ -328,13 +387,24 @@ def main():
     # ---- 5. Directed edges in CSR form (forward adjacency) ----
     print('5. directed edges')
     out_edges = [[] for _ in range(nv)]
+    # Travel time = length at the road's speed + waiting at lights / stop signs on the way + a few
+    # seconds at each town junction (cars turning, pulling out, crossing). Without these, a route
+    # through downtown at the posted 25-35 mph looked quicker than the bypass (Lexington, 2026-12-09:
+    # 45 min expected, 78 driven).
+    deg = array.array('H', bytes(2 * nv))
+    for s in range(nseg):
+        deg[seg_from[s]] = min(65535, deg[seg_from[s]] + 1); deg[seg_to[s]] = min(65535, deg[seg_to[s]] + 1)
+    def junction(s, end_vertex, end_has_delay):
+        c = seg_class[s]
+        return JUNCTION_S if c >= 4 and c not in (5, 7, 9) and deg[end_vertex] >= 3 and not end_has_delay else 0
     for s in range(nseg):
         a, b = newid[seg_from[s]], newid[seg_to[s]]
-        t = max(1, round(seg_time[s] * 10))       # tenths of a second
+        tf = seg_time[s] + seg_pen_f[s] + junction(s, seg_to[s], seg_endsig[s] & 1)
+        tb = seg_time[s] + seg_pen_b[s] + junction(s, seg_from[s], seg_endsig[s] & 2)
         if seg_oneway[s] >= 0:
-            out_edges[a].append((b, t, s, 0))
+            out_edges[a].append((b, max(1, round(tf * 10)), s, 0))       # tenths of a second
         if seg_oneway[s] <= 0:
-            out_edges[b].append((a, t, s, 1))
+            out_edges[b].append((a, max(1, round(tb * 10)), s, 1))
     offsets = array.array('I', [0])
     e_target, e_time, e_seg = array.array('I'), array.array('I'), array.array('I')
     for v in range(nv):
