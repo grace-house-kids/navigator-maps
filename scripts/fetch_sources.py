@@ -28,8 +28,11 @@ TIGER = 'https://www2.census.gov/geo/tiger/TIGER{year}/ADDRFEAT/'
 KYTC = 'https://kygisserver.ky.gov/arcgis/rest/services/WGS84WM_Services/Ky_Speed_Limits_WGS84WM/MapServer/0/query'
 
 
-def get(url, path=None, tries=4):
+def get(url, path=None, tries=6):
+    import time
     for attempt in range(tries):
+        if attempt:
+            time.sleep(min(300, 15 * 2 ** attempt))     # network hiccups on the runner: back off
         try:
             req = urllib.request.Request(url, headers=UA)
             with urllib.request.urlopen(req, timeout=120) as r:
