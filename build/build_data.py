@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""Turn a Geofabrik .osm.pbf extract into the Navigator's SD-card data.
+
+    python3 -I build/build_data.py osm/kentucky-latest.osm.pbf out/kentucky
+
+Needs `osmium` (Homebrew osmium-tool) on PATH. Pure-Python otherwise (no numpy).
+
+Output files (all little-endian), described in FORMAT.md:
+  graph.bin     routing graph: intersections + directed edges with travel times
+  segments.bin  road pieces between intersections: class, name, length, shape
+  names.bin     road names
+  tiles.bin/.idx  road shapes bucketed into a lat/lon grid, for drawing
+  places.json   cities / towns / villages with their nearest intersection
+  meta.json     sizes, bounds, build date, attribution
+"""
+import array
+import json
+import math
+import os
+import struct
+import subprocess
+import sys
+import time
+
+# Drivable road classes, in drawing/importance order. Value = (class id, default speed mph).
+CLASSES = {
+    'motorway': (0, 65), 'motorway_link': (1, 40),
+    'trunk': (2, 55), 'trunk_link': (3, 35),
+    'primary': (4, 45), 'primary_link': (5, 30),
+    'secondary': (6, 40), 'secondary_link': (7, 30),
+    'tertiary': (8, 35), 'tertiary_link': (9, 25),
+    'unclassified': (10, 30), 'residential': (11, 25), 'living_street': (12, 15),
+}
+PLACE_TYPES = ('city', 'town', 'village', 'hamlet', 'suburb')
+E6 = 1_000_000
+TILE_DEG = 0.05                      # ~5.5 km x 4.4 km in Kentucky
+MAGIC = {'graph': b'NAVG', 'seg': b'NAVS', 'names': b'NAVN', 'tiles': b'NAVT'}
+VERSION = 1
+
+
+def run(*cmd):
+    print('  $', ' '.join(cmd), flush=True)
+    subprocess.run(cmd, check=True)
+
+
+def haversine(lat1, lon1, lat2, lon2):
+    r = 6371008.8
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+def parse_speed(tag, default_mph):
+    """OSM maxspeed → metres/second. Bare numbers are km/h; '45 mph' is mph."""
+    if tag:
+        t = tag.strip().lower()
+        try:
+            if t.endswith('mph'):
+                return float(t[:-3]) * 0.44704
+            return float(t.split()[0]) / 3.6
+        except ValueError:
+            pass
+    return default_mph * 0.44704
+
+
+def unescape_opl(s):
+    """OPL escapes special characters as %hex%."""
+    if '%' not in s:
+        return s
+    out, i = [], 0
+    while i < len(s):
+        if s[i] == '%':
+            j = s.index('%', i + 1)
+            out.append(chr(int(s[i + 1:j], 16)))
+            i = j + 1
+        else:
+            out.append(s[i])
+            i += 1
+    return ''.join(out)
+
+
+def parse_tags(field):
+    tags = {}
+    if field:
+        for kv in field.split(','):
+            if '=' in kv:
+                k, v = kv.split('=', 1)
+                tags[unescape_opl(k)] = unescape_opl(v)
+    return tags
+
+
+def read_ways(opl_path):
+    """Yield (way_id, tags, [(node_id, lat, lon), ...]) from an OPL file with node locations."""
+    with open(opl_path, encoding='utf-8') as f:
+        for line in f:
+            if not line.startswith('w'):
+                continue
+            parts = line.rstrip('\n').split(' ')
+            wid = int(parts[0][1:])
+            tags, nodes = {}, []
+            for p in parts[1:]:
+                if p.startswith('T'):
+                    tags = parse_tags(p[1:])
+                elif p.startswith('N'):
+                    for ref in p[1:].split(','):
+                        if not ref:
+                            continue
+                        # n123x-84.5y38.0
+                        xi = ref.index('x')
+                        yi = ref.index('y')
+                        if ref[xi + 1:yi] == '':
+                            continue  # node without location (outside the extract)
+                        nodes.append((int(ref[1:xi]), float(ref[yi + 1:]), float(ref[xi + 1:yi])))
+            yield wid, tags, nodes
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    pbf, out = sys.argv[1], sys.argv[2]
+    os.makedirs(out, exist_ok=True)
+    work = os.path.join(out, '_work')
+    os.makedirs(work, exist_ok=True)
+    t0 = time.time()
+
+    # ---- 1. Extract roads (with node coordinates) and places with osmium ----
+    print('1. extracting roads and places with osmium')
+    roads_pbf = os.path.join(work, 'roads.osm.pbf')
+    roads_opl = os.path.join(work, 'roads.opl')
+    places_opl = os.path.join(work, 'places.opl')
+    run('osmium', 'tags-filter', '--overwrite', '-o', roads_pbf, pbf, 'w/highway=' + ','.join(CLASSES))
+    run('osmium', 'add-locations-to-ways', '--overwrite', '-f', 'opl', '-o', roads_opl, roads_pbf)
+    run('osmium', 'tags-filter', '--overwrite', '-f', 'opl', '-o', places_opl, pbf, 'n/place=' + ','.join(PLACE_TYPES))
+
+    # ---- 2. Find intersections: nodes used by >1 way, plus way endpoints ----
+    print('2. finding intersections')
+    use = {}
+    ways = 0
+    for wid, tags, nodes in read_ways(roads_opl):
+        if tags.get('highway') not in CLASSES or len(nodes) < 2:
+            continue
+        if tags.get('access') in ('no', 'private') or tags.get('motor_vehicle') in ('no', 'private'):
+            continue
+        if tags.get('area') == 'yes':
+            continue
+        ways += 1
+        for i, (nid, _, _) in enumerate(nodes):
+            c = use.get(nid, 0)
+            use[nid] = c + (2 if i in (0, len(nodes) - 1) else 1)
+    vertex_ids = {nid for nid, c in use.items() if c >= 2}
+    del use
+    print(f'   {ways} drivable ways, {len(vertex_ids)} intersections/endpoints')
+
+    # ---- 3. Split ways into segments between intersections ----
+    print('3. building segments and edges')
+    vindex = {}                 # osm node id -> provisional vertex index
+    vlat, vlon = [], []
+    seg_class = array.array('B')
+    seg_name = array.array('I')
+    seg_len = array.array('f')
+    seg_time = array.array('f')  # seconds, forward travel
+    seg_oneway = array.array('b')  # 0 both, 1 forward only, -1 backward only
+    seg_from, seg_to = array.array('I'), array.array('I')
+    seg_shape_off = array.array('I', [0])
+    shape = array.array('i')   # lat/lon E6 pairs
+    names, name_index = [''], {'': 0}
+    max_speed = 0.0
+
+    def vertex(nid, lat, lon):
+        v = vindex.get(nid)
+        if v is None:
+            v = len(vlat)
+            vindex[nid] = v
+            vlat.append(lat)
+            vlon.append(lon)
+        return v
+
+    for wid, tags, nodes in read_ways(roads_opl):
+        hw = tags.get('highway')
+        if hw not in CLASSES or len(nodes) < 2:
+            continue
+        if tags.get('access') in ('no', 'private') or tags.get('motor_vehicle') in ('no', 'private') or tags.get('area') == 'yes':
+            continue
+        cls, default_mph = CLASSES[hw]
+        speed = parse_speed(tags.get('maxspeed'), default_mph)
+        speed = min(max(speed, 2.0), 40.0)          # ignore junk tags (2..40 m/s = 4.5..89 mph)
+        max_speed = max(max_speed, speed)
+        ow = tags.get('oneway', '')
+        oneway = 1 if ow in ('yes', 'true', '1') else -1 if ow == '-1' else 0
+        if oneway == 0 and (hw in ('motorway',) or tags.get('junction') in ('roundabout', 'circular')) and ow != 'no':
+            oneway = 1
+        label = tags.get('name') or tags.get('ref') or ''
+        if tags.get('name') and tags.get('ref'):
+            label = f"{tags['name']} ({tags['ref'].split(';')[0]})"
+        nid_label = name_index.get(label)
+        if nid_label is None:
+            nid_label = name_index[label] = len(names)
+            names.append(label)
+
+        start = 0
+        for i in range(1, len(nodes)):
+            if nodes[i][0] in vertex_ids or i == len(nodes) - 1:
+                piece = nodes[start:i + 1]
+                length = sum(haversine(piece[k][1], piece[k][2], piece[k + 1][1], piece[k + 1][2]) for k in range(len(piece) - 1))
+                a = vertex(*piece[0])
+                b = vertex(*piece[-1])
+                if a != b or length > 1:
+                    seg_class.append(cls)
+                    seg_name.append(nid_label)
+                    seg_len.append(length)
+                    seg_time.append(length / speed)
+                    seg_oneway.append(oneway)
+                    seg_from.append(a)
+                    seg_to.append(b)
+                    for _, lat, lon in piece:
+                        shape.append(round(lat * E6))
+                        shape.append(round(lon * E6))
+                    seg_shape_off.append(len(shape) // 2)
+                start = i
+    nseg = len(seg_class)
+    nv = len(vlat)
+    print(f'   {nseg} segments, {nv} vertices, {len(shape) // 2} shape points, {len(names)} names')
+
+    # ---- 4. Renumber vertices spatially (nearby intersections sit near each other in the file) ----
+    print('4. spatial ordering')
+
+    def hilbert(x, y, order=16):
+        d, s = 0, 1 << (order - 1)
+        while s > 0:
+            rx = 1 if x & s else 0
+            ry = 1 if y & s else 0
+            d += s * s * ((3 * rx) ^ ry)
+            if ry == 0:
+                if rx == 1:
+                    x, y = s - 1 - x, s - 1 - y
+                x, y = y, x
+            s >>= 1
+        return d
+
+    minlat, maxlat, minlon, maxlon = min(vlat), max(vlat), min(vlon), max(vlon)
+    scale = 65535 / max(maxlat - minlat, maxlon - minlon)
+    order = sorted(range(nv), key=lambda v: hilbert(int((vlon[v] - minlon) * scale), int((vlat[v] - minlat) * scale)))
+    newid = array.array('I', bytes(4 * nv))
+    for new, old in enumerate(order):
+        newid[old] = new
+
+    # ---- 5. Directed edges in CSR form (forward adjacency) ----
+    print('5. directed edges')
+    out_edges = [[] for _ in range(nv)]
+    for s in range(nseg):
+        a, b = newid[seg_from[s]], newid[seg_to[s]]
+        t = max(1, round(seg_time[s] * 10))       # tenths of a second
+        if seg_oneway[s] >= 0:
+            out_edges[a].append((b, t, s, 0))
+        if seg_oneway[s] <= 0:
+            out_edges[b].append((a, t, s, 1))
+    offsets = array.array('I', [0])
+    e_target, e_time, e_seg = array.array('I'), array.array('I'), array.array('I')
+    for v in range(nv):
+        for (b, t, s, rev) in out_edges[v]:
+            e_target.append(b)
+            e_time.append(t)
+            e_seg.append(s | (rev << 31))       # high bit: travelled against the segment's shape order
+        offsets.append(len(e_target))
+    del out_edges
+    ne = len(e_target)
+    lat_e6 = array.array('i', (round(vlat[old] * E6) for old in order))
+    lon_e6 = array.array('i', (round(vlon[old] * E6) for old in order))
+    print(f'   {ne} directed edges')
+
+    # ---- 6. Write graph.bin, segments.bin, names.bin ----
+    print('6. writing files')
+    with open(os.path.join(out, 'graph.bin'), 'wb') as f:
+        f.write(struct.pack('<4sIII', MAGIC['graph'], VERSION, nv, ne))
+        for arr in (lat_e6, lon_e6, offsets, e_target, e_time, e_seg):
+            arr.tofile(f)
+
+    seg_from_new = array.array('I', (newid[x] for x in seg_from))
+    seg_to_new = array.array('I', (newid[x] for x in seg_to))
+    with open(os.path.join(out, 'segments.bin'), 'wb') as f:
+        f.write(struct.pack('<4sIII', MAGIC['seg'], VERSION, nseg, len(shape) // 2))
+        for arr in (seg_class, ):
+            arr.tofile(f)
+        f.write(b'\0' * ((4 - nseg % 4) % 4))     # align following uint32 arrays
+        for arr in (seg_name, seg_len, seg_from_new, seg_to_new, seg_shape_off, shape):
+            arr.tofile(f)
+
+    blob = bytearray()
+    name_off = array.array('I', [0])
+    for n in names:
+        blob += n.encode('utf-8')
+        name_off.append(len(blob))
+    with open(os.path.join(out, 'names.bin'), 'wb') as f:
+        f.write(struct.pack('<4sII', MAGIC['names'], VERSION, len(names)))
+        name_off.tofile(f)
+        f.write(blob)
+
+    # ---- 7. Display tiles: for each grid cell, the runs of road shape inside it ----
+    # A run = consecutive shape points inside the cell plus one point either side, so lines reach the edge.
+    # Points are int16 offsets from the cell's SW corner in units of q microdegrees (q=4 → ±0.13°).
+    print('7. display tiles')
+    tlat0 = math.floor(minlat / TILE_DEG) * TILE_DEG
+    tlon0 = math.floor(minlon / TILE_DEG) * TILE_DEG
+    rows = int(math.ceil((maxlat - tlat0) / TILE_DEG)) + 1
+    cols = int(math.ceil((maxlon - tlon0) / TILE_DEG)) + 1
+    q = 4
+    cell_of = lambda la, lo: (int((la - tlat0) / TILE_DEG), int((lo - tlon0) / TILE_DEG))
+    buckets = {}
+    for s_ in range(nseg):
+        a, b = seg_shape_off[s_], seg_shape_off[s_ + 1]
+        cells = [cell_of(shape[2 * p] / E6, shape[2 * p + 1] / E6) for p in range(a, b)]
+        for c in set(cells):
+            i, n = 0, b - a
+            while i < n:
+                if cells[i] != c:
+                    i += 1
+                    continue
+                j = i
+                while j + 1 < n and cells[j + 1] == c:
+                    j += 1
+                lo_i, hi_i = max(0, i - 1), min(n - 1, j + 1)
+                buckets.setdefault(c, []).append((s_, a + lo_i, a + hi_i + 1))
+                i = j + 1
+    # Tile record: uint32 run count, then per run: uint32 seg id, uint8 class, uint8 pad, uint16 npoints,
+    # npoints x (int16 dlat, int16 dlon).
+    idx = array.array('I', bytes(8 * rows * cols))     # (offset, length) per cell
+    clamped = 0
+    with open(os.path.join(out, 'tiles.bin'), 'wb') as f:
+        f.write(struct.pack('<4sIIIdddI', MAGIC['tiles'], VERSION, rows, cols, tlat0, tlon0, TILE_DEG, q))
+        pos = f.tell()
+        for (r, c), runs in sorted(buckets.items()):
+            if not (0 <= r < rows and 0 <= c < cols):
+                continue
+            base_lat = round((tlat0 + r * TILE_DEG) * E6)
+            base_lon = round((tlon0 + c * TILE_DEG) * E6)
+            rec = bytearray(struct.pack('<I', len(runs)))
+            for (sid, pa, pb) in sorted(runs, key=lambda x: -seg_class[x[0]]):   # minor roads first, majors drawn on top
+                rec += struct.pack('<IBBH', sid, seg_class[sid], 0, pb - pa)
+                for p in range(pa, pb):
+                    dl = (shape[2 * p] - base_lat) // q
+                    do = (shape[2 * p + 1] - base_lon) // q
+                    if not (-32768 <= dl <= 32767 and -32768 <= do <= 32767):
+                        clamped += 1
+                    rec += struct.pack('<hh', max(-32768, min(32767, dl)), max(-32768, min(32767, do)))
+            f.write(rec)
+            k = r * cols + c
+            idx[2 * k], idx[2 * k + 1] = pos, len(rec)
+            pos += len(rec)
+    with open(os.path.join(out, 'tiles.idx'), 'wb') as f:
+        idx.tofile(f)
+    print(f'   {len(buckets)} non-empty cells of {rows}x{cols}; {clamped} points clamped')
+
+    # ---- 8. Places, snapped to the nearest intersection ----
+    print('8. places')
+    grid = {}
+    for v in range(nv):
+        grid.setdefault((lat_e6[v] // 20000, lon_e6[v] // 20000), []).append(v)
+    places = []
+    with open(places_opl, encoding='utf-8') as f:
+        for line in f:
+            if not line.startswith('n'):
+                continue
+            parts = line.rstrip('\n').split(' ')
+            tags, lat, lon = {}, None, None
+            for p in parts[1:]:
+                if p.startswith('T'):
+                    tags = parse_tags(p[1:])
+                elif p.startswith('x') and len(p) > 1:
+                    lon = float(p[1:])
+                elif p.startswith('y') and len(p) > 1:
+                    lat = float(p[1:])
+            if lat is None or not tags.get('name') or tags.get('place') not in PLACE_TYPES:
+                continue
+            gy, gx = round(lat * E6) // 20000, round(lon * E6) // 20000
+            best, bestd = None, 1e18
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    for v in grid.get((gy + dy, gx + dx), ()):
+                        d = (lat_e6[v] / E6 - lat) ** 2 + ((lon_e6[v] / E6 - lon) * 0.79) ** 2
+                        if d < bestd:
+                            best, bestd = v, d
+            if best is None:
+                continue
+            try:
+                pop = int(tags.get('population', '0').replace(',', ''))
+            except ValueError:
+                pop = 0
+            places.append({'n': tags['name'], 't': tags['place'], 'lat': round(lat, 5), 'lon': round(lon, 5),
+                           'v': best, 'p': pop, 'c': tags.get('is_in:county') or tags.get('addr:county') or ''})
+    rank = {t: i for i, t in enumerate(PLACE_TYPES)}
+    places.sort(key=lambda p: (rank[p['t']], -p['p'], p['n']))
+    with open(os.path.join(out, 'places.json'), 'w', encoding='utf-8') as f:
+        json.dump(places, f, separators=(',', ':'), ensure_ascii=False)
+
+    meta = {
+        'version': VERSION, 'region': os.path.basename(out), 'built': time.strftime('%Y-%m-%d'),
+        'source': os.path.basename(pbf), 'attribution': '© OpenStreetMap contributors (ODbL)',
+        'vertices': nv, 'edges': ne, 'segments': nseg, 'shape_points': len(shape) // 2, 'names': len(names),
+        'places': len(places), 'bounds': [minlat, minlon, maxlat, maxlon],
+        'tiles': {'rows': rows, 'cols': cols, 'lat0': tlat0, 'lon0': tlon0, 'deg': TILE_DEG, 'q': q},
+        'classes': {k: v[0] for k, v in CLASSES.items()},
+        'max_speed_mps': max_speed,
+    }
+    with open(os.path.join(out, 'meta.json'), 'w') as f:
+        json.dump(meta, f, indent=1)
+    sizes = {n: os.path.getsize(os.path.join(out, n)) for n in os.listdir(out) if not n.startswith('_')}
+    for n, sz in sorted(sizes.items()):
+        print(f'   {n:14s} {sz / 1e6:8.1f} MB')
+    print(f'done in {time.time() - t0:.0f}s')
+
+
+if __name__ == '__main__':
+    main()

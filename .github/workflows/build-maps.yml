@@ -1,0 +1,40 @@
+name: Build Kentucky maps
+
+# Monthly rebuild of Navigator's offline map data from fresh OpenStreetMap, Census address ranges
+# and KYTC speed limits. Published as a GitHub release; Navigator on the phone downloads the newest
+# release over Wi-Fi.
+on:
+  schedule:
+    - cron: '17 7 4 * *'     # 4th of every month, 07:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install osmium
+        run: sudo apt-get update -q && sudo apt-get install -y -q osmium-tool
+
+      - name: Build
+        run: sh scripts/build_all.sh
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          V=$(python3 -c "import json; print(json.load(open('out/kentucky/manifest.json'))['version'])")
+          TAG="maps-$V-${{ github.run_number }}"
+          cd out/kentucky
+          printf 'Kentucky map data for Navigator, built %s.\n\nMap data © OpenStreetMap contributors (ODbL). Address ranges: US Census TIGER/Line. Speed limits: Kentucky Transportation Cabinet (CC0).\n' "$V" > notes.md
+          gh release create "$TAG" --title "Kentucky maps $V" --notes-file notes.md --latest \
+            manifest.json meta.json graph.bin segments.bin names.bin tiles.bin tiles.idx places.json \
+            streets.bin housenums.bin speeds.bin lanes.bin lanes.json pois.bin pois.json voice.idx voice.json
+          # Keep the three newest releases.
+          gh release list --limit 50 --json tagName --jq '.[3:][].tagName' | xargs -r -n1 gh release delete --yes --cleanup-tag

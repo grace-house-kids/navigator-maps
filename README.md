@@ -1,0 +1,30 @@
+# navigator-maps
+
+Monthly offline map data for **Navigator**, a turn-by-turn GPS app on a Nokia 2780 (KaiOS 3.1).
+
+A GitHub Actions job (`.github/workflows/build-maps.yml`) runs on the 4th of each month (or by hand)
+and publishes a release with everything the phone needs: road graph and shapes, drawing tiles, street
+and house-number search, speed limits, lane layouts, businesses, and the voice index. Navigator checks
+for a newer release when it's on Wi-Fi and downloads it straight to the SD card.
+
+| Step | Script |
+|---|---|
+| Download sources | `scripts/fetch_sources.py` |
+| Roads, routing graph, tiles, towns | `build/build_data.py` |
+| Streets + house numbers (OSM + Census ranges) | `build/build_addresses.py`, `build/tiger.py` |
+| Speed limits (KYTC + OSM) | `build/build_speeds.py` |
+| Lanes (OSM `turn:lanes`) | `build/build_lanes.py` |
+| Businesses and places | `build/build_pois.py` |
+| Voice index (links names to recordings already on the phone) | `build/voice/remap_voice.py` |
+| Manifest (sizes + sha256) | `scripts/make_manifest.py` |
+
+The voice recordings themselves are made on a Mac (`build/voice/build_voice.py`, `speak.swift`) and are
+not in this repository; `voice/voice-clips.json` lists their text and offsets so the index can be
+rebuilt for new map data.
+
+## Data sources and licences
+
+- Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL. The released
+  files are a derived database under the ODbL.
+- Address ranges: [US Census TIGER/Line](https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html) (public domain).
+- Speed limits: [Kentucky Transportation Cabinet](https://transportation.ky.gov/Planning/Pages/HIS-Extracts.aspx) State Road Speed Limits (CC0).
