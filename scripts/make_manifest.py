@@ -16,15 +16,19 @@ import struct
 import sys
 
 FILES = ['meta.json', 'graphp.bin', 'segp.bin', 'shapes.bin', 'names.bin', 'tiles.bin', 'tiles.idx', 'places.json',
-         'streets.bin', 'housenums.bin', 'lanes.bin', 'lanes.json', 'pois.bin', 'pois.json',
+         'streets.bin', 'housenums.bin', 'lanes.bin', 'lanes.json', 'exits.bin', 'exits.json', 'pois.bin', 'pois.json',
          'voice.idx', 'voice.json']
+# The national backbone and the portal table joining it to this pack (when the build had a backbone).
+BACKBONE = ['portals.bin'] + ['bb-' + f for f in ('meta.json', 'graphp.bin', 'segp.bin', 'shapes.bin', 'names.bin',
+                                                  'tiles.bin', 'tiles.idx', 'places.json', 'exits.bin', 'exits.json', 'chp.bin', 'chedges.bin', 'chid.bin')]
 
 
 def main():
     out = sys.argv[1]
     sources = json.load(open(sys.argv[2])) if len(sys.argv) > 2 and os.path.exists(sys.argv[2]) else {}
     files = []
-    for name in FILES:
+    names = FILES + (BACKBONE if os.path.exists(os.path.join(out, 'portals.bin')) else [])
+    for name in names:
         p = os.path.join(out, name)
         h = hashlib.sha256()
         with open(p, 'rb') as f:

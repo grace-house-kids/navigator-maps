@@ -34,6 +34,7 @@ CLASSES = {
 PLACE_TYPES = ('city', 'town', 'village', 'hamlet', 'suburb')
 E6 = 1_000_000
 TILE_DEG = 0.05                      # ~5.5 km x 4.4 km in Kentucky
+TILE_Q = 4                           # tile points in units of 4 microdegrees (int16: ±0.13°)
 MAGIC = {'graph': b'NAVG', 'seg': b'NAVS', 'names': b'NAVN', 'tiles': b'NAVT'}
 VERSION = 1
 
@@ -116,15 +117,51 @@ def read_ways(opl_path):
 
 
 MAJOR = ('motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link')
+MAJOR_ONLY = False
+
+
+def largest_scc(nv, seg_from, seg_to, seg_oneway):
+    """Vertices of the largest strongly connected component (iterative Kosaraju), as a bytearray mask."""
+    fwd = [[] for _ in range(nv)]; back = [[] for _ in range(nv)]
+    for s, (a, b) in enumerate(zip(seg_from, seg_to)):
+        if seg_oneway[s] >= 0: fwd[a].append(b); back[b].append(a)
+        if seg_oneway[s] <= 0: fwd[b].append(a); back[a].append(b)
+    seen = bytearray(nv); order = []
+    for r in range(nv):
+        if seen[r]: continue
+        seen[r] = 1; stack = [(r, 0)]
+        while stack:
+            v, i = stack[-1]
+            if i < len(fwd[v]):
+                stack[-1] = (v, i + 1); w = fwd[v][i]
+                if not seen[w]: seen[w] = 1; stack.append((w, 0))
+            else:
+                stack.pop(); order.append(v)
+    comp = array.array('i', [-1]) * nv; sizes = []
+    for r in reversed(order):
+        if comp[r] >= 0: continue
+        c = len(sizes); comp[r] = c; n = 0; stack = [r]
+        while stack:
+            v = stack.pop(); n += 1
+            for w in back[v]:
+                if comp[w] < 0: comp[w] = c; stack.append(w)
+        sizes.append(n)
+    big = max(range(len(sizes)), key=lambda c: sizes[c])
+    return bytearray(1 if comp[v] == big else 0 for v in range(nv))
 
 
 def main():
-    global CLASSES
+    global CLASSES, TILE_DEG, TILE_Q, PLACE_TYPES, MAJOR_ONLY
     args = sys.argv[1:]
     if '--major' in args:
-        # National backbone: interstates, US routes and main state highways only.
+        # National backbone: interstates, US routes and main state highways only; coarser drawing
+        # tiles (the index of a 0.05° grid over the whole US would be megabytes); cities and towns.
         args.remove('--major')
         CLASSES = {k: v for k, v in CLASSES.items() if k in MAJOR}
+        TILE_DEG = 0.2
+        TILE_Q = 16
+        PLACE_TYPES = ('city', 'town')
+        MAJOR_ONLY = True
     if len(args) != 2:
         sys.exit(__doc__)
     pbf, out = args
@@ -231,6 +268,40 @@ def main():
     nv = len(vlat)
     print(f'   {nseg} segments, {nv} vertices, {len(shape) // 2} shape points, {len(names)} names')
 
+    if MAJOR_ONLY:
+        # The backbone keeps only main roads, so some pieces (a stretch of state highway joined to the
+        # rest only by smaller roads) can't be driven to or from the rest: a route snapped onto one
+        # would find nothing. Keep the largest strongly connected part.
+        keep = largest_scc(nv, seg_from, seg_to, seg_oneway)
+        kept = [s_ for s_ in range(nseg) if keep[seg_from[s_]] and keep[seg_to[s_]]]
+        # For scripts that replay the way splitting (build_exits.py): road piece → kept segment id or -1.
+        piece_seg = array.array('i', [-1]) * nseg
+        for new_s, s_ in enumerate(kept):
+            piece_seg[s_] = new_s
+        with open(os.path.join(work, 'piece_seg.bin'), 'wb') as f:
+            piece_seg.tofile(f)
+        remap = {}
+        nlat, nlon = [], []
+        for v in range(nv):
+            if keep[v]:
+                remap[v] = len(nlat); nlat.append(vlat[v]); nlon.append(vlon[v])
+        vindex = {nid: remap[v] for nid, v in vindex.items() if v in remap}
+        vlat, vlon = nlat, nlon
+        def pick(arr, code):
+            return array.array(code, (arr[s_] for s_ in kept))
+        new_shape = array.array('i'); new_off = array.array('I', [0])
+        for s_ in kept:
+            new_shape.extend(shape[2 * seg_shape_off[s_]:2 * seg_shape_off[s_ + 1]])
+            new_off.append(len(new_shape) // 2)
+        seg_class, seg_name, seg_len, seg_time, seg_oneway = (pick(seg_class, 'B'), pick(seg_name, 'I'),
+            pick(seg_len, 'f'), pick(seg_time, 'f'), pick(seg_oneway, 'b'))
+        seg_from = array.array('I', (remap[seg_from[s_]] for s_ in kept))
+        seg_to = array.array('I', (remap[seg_to[s_]] for s_ in kept))
+        shape, seg_shape_off = new_shape, new_off
+        print(f'   largest connected part: {len(kept)} of {nseg} segments, {len(vlat)} of {nv} vertices')
+        nseg = len(seg_class)
+        nv = len(vlat)
+
     # ---- 4. Renumber vertices spatially (nearby intersections sit near each other in the file) ----
     print('4. spatial ordering')
 
@@ -320,7 +391,7 @@ def main():
     tlon0 = math.floor(minlon / TILE_DEG) * TILE_DEG
     rows = int(math.ceil((maxlat - tlat0) / TILE_DEG)) + 1
     cols = int(math.ceil((maxlon - tlon0) / TILE_DEG)) + 1
-    q = 4
+    q = TILE_Q
     cell_of = lambda la, lo: (int((la - tlat0) / TILE_DEG), int((lo - tlon0) / TILE_DEG))
     buckets = {}
     for s_ in range(nseg):

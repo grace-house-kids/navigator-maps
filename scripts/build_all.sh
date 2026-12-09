@@ -21,10 +21,21 @@ python3 -I build/build_graph_pages.py "$OUT"
 python3 -I build/build_addresses.py "$PBF" "$OUT" --tiger "$SRC/tiger"
 python3 -I build/build_speeds.py "$OUT" --kytc "$SRC/kytc"
 python3 -I build/build_lanes.py "$OUT"
+python3 -I build/build_exits.py "$OUT"
 python3 -I build/build_pois.py "$PBF" "$OUT"
 # Phone-side formats: per-segment records + shapes (paged), then renumber segments into map order so a
-# route's segments share a few blocks (rewrites segp, shapes, graphp, tiles, lanes).
+# route's segments share a few blocks (rewrites segp, shapes, graphp, tiles, lanes, exits).
 python3 -I build/build_seg_pages.py "$OUT"
 python3 -I build/order_segments.py "$OUT"
 python3 -I build/voice/remap_voice.py "$OUT" voice/voice-clips.json
+# The national backbone (built by build-backbone.yml, release 'backbone'): ship it with the pack, with
+# the portal table that joins the two. Skipped if there's no backbone release yet.
+BBR="$SRC/backbone-release"
+rm -rf "$BBR"; mkdir -p "$BBR"
+if gh release download backbone -D "$BBR" -p '*.json' -p '*.bin' -p '*.idx' 2>/dev/null; then
+  python3 -I build/ch/build_portals.py "$OUT" "$BBR"
+  for f in meta.json graphp.bin segp.bin shapes.bin names.bin tiles.bin tiles.idx places.json exits.bin exits.json chp.bin chedges.bin chid.bin; do
+    mv "$BBR/$f" "$OUT/bb-$f"
+  done
+fi
 python3 scripts/make_manifest.py "$OUT" "$SRC/sources.json"

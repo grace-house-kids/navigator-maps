@@ -22,6 +22,8 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q osmium-tool
 
       - name: Build
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: sh scripts/build_all.sh
 
       - name: Publish release
@@ -33,8 +35,7 @@ jobs:
           TAG="maps-$V-${{ github.run_number }}"
           cd out/kentucky
           printf 'Kentucky map data for Navigator, built %s.\n\nMap data © OpenStreetMap contributors (ODbL). Address ranges: US Census TIGER/Line. Speed limits: Kentucky Transportation Cabinet (CC0).\n' "$V" > notes.md
-          gh release create "$TAG" --title "Kentucky maps $V" --notes-file notes.md --latest \
-            manifest.json meta.json graphp.bin segp.bin shapes.bin names.bin tiles.bin tiles.idx places.json \
-            streets.bin housenums.bin lanes.bin lanes.json pois.bin pois.json voice.idx voice.json
+          FILES=$(python3 -c "import json; print(' '.join(f['name'] for f in json.load(open('manifest.json'))['files']))")
+          gh release create "$TAG" --title "Kentucky maps $V" --notes-file notes.md --latest manifest.json $FILES
           # Keep the three newest releases.
           gh release list --limit 50 --json tagName --jq '.[3:][].tagName' | xargs -r -n1 gh release delete --yes --cleanup-tag

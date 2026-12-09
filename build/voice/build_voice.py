@@ -55,6 +55,9 @@ def phrases():
     out += ['you have arrived', 'you have arrived at', 'your destination is on the left',
             'your destination is on the right', 'your destination', 'home', 'work',
             'rerouting', 'starting route to', 'starting route']
+    # Numbered exits are said in pieces: "in 1 mile, take" + "exit 115" + "on the right toward" + "Louisville".
+    out += ['take', 'then take'] + [f'in {d}, take' for d in dists]
+    out += ['on the left', 'on the right', 'on the left toward', 'on the right toward']
     out += ['use the left lane', 'use the left 2 lanes', 'use the left 3 lanes', 'use the right lane',
             'use the right 2 lanes', 'use the right 3 lanes', 'use the middle lane', 'use the 2 middle lanes']
     return out
@@ -108,6 +111,11 @@ def main():
             texts[text] = len(texts)
         return texts[text]
     phrase_clip = {p: clip(p) for p in phrases()}
+    # Exit numbers and sign text ("exit 115", "Louisville") from exits.json, looked up as phrases.
+    sys.path.insert(0, os.path.dirname(HERE))
+    from build_exits import say_texts
+    for t in say_texts(out):
+        phrase_clip[t] = clip(t)
     name_clip = [clip(spoken_road(l)) if l else -1 for l in labels]
     place_clip = [clip(p['n']) for p in places]
     print(f'{len(texts):,} clips to record ({len(phrase_clip):,} phrases, {count:,} road labels, {len(places):,} places)')

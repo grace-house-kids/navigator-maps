@@ -33,6 +33,11 @@ def main():
 
     look = lambda t: index.get(t.strip(), -1) if t else -1
     phrase_clip = {p: index[p] for p in phrases() if p in index}
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from build_exits import say_texts
+    ex = say_texts(out)
+    phrase_clip.update({t: index[t] for t in ex if t in index})
+    print(f'exits and signs: {sum(1 for t in ex if t in index):,} of {len(ex):,} have a recording')
     name_clip = [look(spoken_road(l)) for l in labels]
     place_clip = [look(p['n']) for p in places]
 

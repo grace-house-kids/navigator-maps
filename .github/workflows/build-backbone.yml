@@ -1,8 +1,11 @@
 name: Build US backbone
 
 # Interstates, US routes and main state highways for the whole US, with a contraction hierarchy
-# (shortcuts) so the phone can find long routes quickly. Run by hand while phase 2 is developed.
+# (shortcuts) so the phone can find long routes quickly. Published to the 'backbone' release (not
+# 'latest'); the monthly map build pairs it with the Kentucky pack (portals.bin) and ships both.
 on:
+  schedule:
+    - cron: '17 7 1 * *'     # 1st of every month (the map build on the 4th picks it up)
   workflow_dispatch:
 
 permissions:
@@ -11,22 +14,38 @@ permissions:
 jobs:
   backbone:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 340
     steps:
       - uses: actions/checkout@v4
       - name: Install osmium
         run: sudo apt-get update -q && sudo apt-get install -y -q osmium-tool
+      - name: Month
+        id: month
+        run: echo "m=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - name: Cached state files
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: sources/backbone
+          key: backbone-states-v2-${{ steps.month.outputs.m }}
+      - name: Fetch states
+        run: sh scripts/build_backbone.sh fetch
+      - name: Save state files
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: sources/backbone
+          key: backbone-states-v2-${{ steps.month.outputs.m }}
       - name: Build backbone
         run: sh scripts/build_backbone.sh
-      - name: Upload
-        uses: actions/upload-artifact@v4
-        with:
-          name: backbone
-          path: |
-            out/backbone/graph.bin
-            out/backbone/segments.bin
-            out/backbone/names.bin
-            out/backbone/nodeids.bin
-            out/backbone/ch_edges.bin
-            out/backbone/meta.json
-          retention-days: 14
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          cd out/backbone
+          gh release delete backbone --yes --cleanup-tag 2>/dev/null || true
+          printf 'National backbone for Navigator (major roads of the 48 joined states + DC, with shortcuts).\n\nMap data © OpenStreetMap contributors (ODbL).\n' > notes.md
+          gh release create backbone --title "US backbone $(date -u +%Y-%m-%d)" --notes-file notes.md --latest=false \
+            meta.json graphp.bin segp.bin shapes.bin names.bin tiles.bin tiles.idx places.json exits.bin exits.json \
+            chp.bin chedges.bin chid.bin graph.bin major.osm.pbf

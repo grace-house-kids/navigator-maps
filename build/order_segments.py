@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Renumber road segments by location (Hilbert order of each segment's middle point) and rewrite every
 file that refers to them: segp.bin, shapes.bin, graphp.bin (edge → segment), tiles.bin (run → segment)
-and lanes.bin. Run after build_seg_pages.py and build_graph_pages.py.
+lanes.bin and exits.bin. Run after build_seg_pages.py and build_graph_pages.py.
 
     python3 -I build/order_segments.py out/kentucky
 
@@ -108,9 +108,10 @@ def main():
     open(p('tiles.bin'), 'wb').write(t)
     del t
 
-    # lanes.bin: sparse, sorted by segment.
-    lp = p('lanes.bin')
-    if os.path.exists(lp):
+    # lanes.bin, exits.bin: sparse, sorted by segment.
+    for lp in (p('lanes.bin'), p('exits.bin')):
+        if not os.path.exists(lp):
+            continue
         lb = open(lp, 'rb').read()
         magic, ver, n = struct.unpack_from('<4sII', lb, 0)
         segs = struct.unpack_from(f'<{n}I', lb, 12); fw = struct.unpack_from(f'<{n}H', lb, 12 + 4 * n)
