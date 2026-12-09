@@ -12,7 +12,7 @@ STATES="alabama alaska arizona arkansas california colorado connecticut delaware
 for s in $STATES; do
   if [ ! -s "$SRC/$s-major.osm.pbf" ]; then
     for try in 1 2 3 4 5; do
-      curl -sfL --retry 3 -A "navigator-maps-build" -o "$SRC/$s.osm.pbf" "https://download.geofabrik.de/north-america/us/$s-latest.osm.pbf" && break
+      curl -4 -sSfL --retry 3 -A "navigator-maps-build" -o "$SRC/$s.osm.pbf" "https://download.geofabrik.de/north-america/us/$s-latest.osm.pbf" && break
       sleep $((try * 30))
     done
     osmium tags-filter -O -o "$SRC/$s-major.osm.pbf" "$SRC/$s.osm.pbf" w/highway=motorway,motorway_link,trunk,trunk_link,primary,primary_link

@@ -21,6 +21,12 @@ import urllib.parse
 import urllib.request
 
 UA = {'User-Agent': 'navigator-maps-build (github actions)'}
+
+# GitHub runners sometimes fail with "Network is unreachable" when a host is tried over IPv6:
+# resolve to IPv4 only.
+import socket
+_getaddrinfo = socket.getaddrinfo
+socket.getaddrinfo = lambda host, port, family=0, *a, **k: _getaddrinfo(host, port, socket.AF_INET, *a, **k)
 GEOFABRIK = 'https://download.geofabrik.de/north-america/us/{state}-latest.osm.pbf'
 STATES = ['kentucky', 'ohio', 'indiana', 'illinois', 'missouri', 'tennessee', 'virginia', 'west-virginia']
 HERE = os.path.dirname(os.path.abspath(__file__))
