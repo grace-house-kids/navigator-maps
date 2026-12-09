@@ -15,8 +15,8 @@ import os
 import struct
 import sys
 
-FILES = ['meta.json', 'graphp.bin', 'segments.bin', 'names.bin', 'tiles.bin', 'tiles.idx', 'places.json',
-         'streets.bin', 'housenums.bin', 'speeds.bin', 'lanes.bin', 'lanes.json', 'pois.bin', 'pois.json',
+FILES = ['meta.json', 'graphp.bin', 'segp.bin', 'shapes.bin', 'names.bin', 'tiles.bin', 'tiles.idx', 'places.json',
+         'streets.bin', 'housenums.bin', 'lanes.bin', 'lanes.json', 'pois.bin', 'pois.json',
          'voice.idx', 'voice.json']
 
 

@@ -22,5 +22,9 @@ python3 -I build/build_addresses.py "$PBF" "$OUT" --tiger "$SRC/tiger"
 python3 -I build/build_speeds.py "$OUT" --kytc "$SRC/kytc"
 python3 -I build/build_lanes.py "$OUT"
 python3 -I build/build_pois.py "$PBF" "$OUT"
+# Phone-side formats: per-segment records + shapes (paged), then renumber segments into map order so a
+# route's segments share a few blocks (rewrites segp, shapes, graphp, tiles, lanes).
+python3 -I build/build_seg_pages.py "$OUT"
+python3 -I build/order_segments.py "$OUT"
 python3 -I build/voice/remap_voice.py "$OUT" voice/voice-clips.json
 python3 scripts/make_manifest.py "$OUT" "$SRC/sources.json"
