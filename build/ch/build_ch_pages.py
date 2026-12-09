@@ -52,6 +52,42 @@ def main():
             cur = up_in[t].get(f)
             if cur is None or w < cur[0]:
                 up_in[t][f] = (w, i)
+    # Renumber CH edges so each shortcut's pieces follow it (depth-first, pieces right after the
+    # shortcut): unpacking a route then reads a few runs of the table instead of thousands of scattered
+    # records (US backbone, Lexington → Los Angeles: 3,080 reads, ~9 s on the phone).
+    rec = [E.unpack_from(edges, 20 * i) for i in range(ne)]
+    newid = array.array('i', [-1]) * ne
+    nxt = 0
+    def visit(root):
+        nonlocal nxt
+        stack = [root]
+        while stack:
+            e = stack.pop()
+            if newid[e] >= 0:
+                continue
+            newid[e] = nxt; nxt += 1
+            _, _, _, a, b = rec[e]
+            if b != -1:
+                stack.append(b); stack.append(a)          # a's pieces first, then b's
+    for v in order:                                     # roots in the order the phone stores vertices
+        for _, (w, e) in sorted(up_out[v].items()):
+            visit(e)
+        for _, (w, e) in sorted(up_in[v].items()):
+            visit(e)
+    for e in range(ne):
+        visit(e)
+    out_edges = bytearray(20 * ne)
+    for e in range(ne):
+        f, t, w, a, b = rec[e]
+        if b != -1:
+            a, b = newid[a], newid[b]
+        E.pack_into(out_edges, 20 * newid[e], f, t, w, a, b)
+    edges = bytes(out_edges)
+    del rec, out_edges
+    for d in up_out + up_in:
+        for k, (w, e) in d.items():
+            d[k] = (w, newid[e])
+
     size = 1 << SHIFT
     nblocks = (nv + size - 1) // size
     blobs = []
