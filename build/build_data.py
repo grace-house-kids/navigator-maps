@@ -115,10 +115,19 @@ def read_ways(opl_path):
             yield wid, tags, nodes
 
 
+MAJOR = ('motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link')
+
+
 def main():
-    if len(sys.argv) != 3:
+    global CLASSES
+    args = sys.argv[1:]
+    if '--major' in args:
+        # National backbone: interstates, US routes and main state highways only.
+        args.remove('--major')
+        CLASSES = {k: v for k, v in CLASSES.items() if k in MAJOR}
+    if len(args) != 2:
         sys.exit(__doc__)
-    pbf, out = sys.argv[1], sys.argv[2]
+    pbf, out = args
     os.makedirs(out, exist_ok=True)
     work = os.path.join(out, '_work')
     os.makedirs(work, exist_ok=True)
@@ -268,6 +277,13 @@ def main():
     lat_e6 = array.array('i', (round(vlat[old] * E6) for old in order))
     lon_e6 = array.array('i', (round(vlon[old] * E6) for old in order))
     print(f'   {ne} directed edges')
+    # OSM node id of every vertex (build-side only: joins packs to the backbone).
+    nid_of = array.array('q', bytes(8 * nv))
+    for nid, v in vindex.items():
+        nid_of[newid[v]] = nid
+    with open(os.path.join(out, 'nodeids.bin'), 'wb') as f:
+        nid_of.tofile(f)
+    del nid_of
 
     # ---- 6. Write graph.bin, segments.bin, names.bin ----
     print('6. writing files')

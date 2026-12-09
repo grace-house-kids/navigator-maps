@@ -1,0 +1,32 @@
+name: Build US backbone
+
+# Interstates, US routes and main state highways for the whole US, with a contraction hierarchy
+# (shortcuts) so the phone can find long routes quickly. Run by hand while phase 2 is developed.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  backbone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install osmium
+        run: sudo apt-get update -q && sudo apt-get install -y -q osmium-tool
+      - name: Build backbone
+        run: sh scripts/build_backbone.sh
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: backbone
+          path: |
+            out/backbone/graph.bin
+            out/backbone/segments.bin
+            out/backbone/names.bin
+            out/backbone/nodeids.bin
+            out/backbone/ch_edges.bin
+            out/backbone/meta.json
+          retention-days: 14
