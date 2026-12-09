@@ -3,8 +3,10 @@
 
     python3 scripts/fetch_sources.py sources
 
-  <dir>/kentucky.osm.pbf     OpenStreetMap extract (Geofabrik, daily; md5-checked)
-  <dir>/tiger/*.zip          US Census TIGER/Line ADDRFEAT address ranges, newest year available
+  <dir>/osm/<state>.osm.pbf  OpenStreetMap extracts for Kentucky and its 7 neighbours (Geofabrik,
+                             daily; md5-checked); build_all.sh merges them and cuts out the region
+  <dir>/tiger/*.zip          US Census TIGER/Line ADDRFEAT address ranges for the counties in
+                             region/region_counties.txt, newest year available
   <dir>/kytc/part_*.json     Kentucky Transportation Cabinet state road speed limits (ArcGIS, CC0)
   <dir>/sources.json         what was fetched and when
 """
@@ -19,7 +21,9 @@ import urllib.parse
 import urllib.request
 
 UA = {'User-Agent': 'navigator-maps-build (github actions)'}
-GEOFABRIK = 'https://download.geofabrik.de/north-america/us/kentucky-latest.osm.pbf'
+GEOFABRIK = 'https://download.geofabrik.de/north-america/us/{state}-latest.osm.pbf'
+STATES = ['kentucky', 'ohio', 'indiana', 'illinois', 'missouri', 'tennessee', 'virginia', 'west-virginia']
+HERE = os.path.dirname(os.path.abspath(__file__))
 TIGER = 'https://www2.census.gov/geo/tiger/TIGER{year}/ADDRFEAT/'
 KYTC = 'https://kygisserver.ky.gov/arcgis/rest/services/WGS84WM_Services/Ky_Speed_Limits_WGS84WM/MapServer/0/query'
 
@@ -48,39 +52,60 @@ def get(url, path=None, tries=4):
 def main():
     out = sys.argv[1]
     os.makedirs(os.path.join(out, 'tiger'), exist_ok=True)
+    os.makedirs(os.path.join(out, 'osm'), exist_ok=True)
     os.makedirs(os.path.join(out, 'kytc'), exist_ok=True)
     info = {'fetched': datetime.datetime.utcnow().isoformat(timespec='seconds') + 'Z'}
 
     print('OpenStreetMap (Geofabrik)', flush=True)
-    pbf = os.path.join(out, 'kentucky.osm.pbf')
-    _, headers = get(GEOFABRIK, pbf)
-    md5_txt, _ = get(GEOFABRIK + '.md5')
-    want = md5_txt.decode().split()[0]
-    h = hashlib.md5()
-    with open(pbf, 'rb') as f:
-        for chunk in iter(lambda: f.read(1 << 20), b''):
-            h.update(chunk)
-    if h.hexdigest() != want:
-        sys.exit(f'OSM extract md5 mismatch: {h.hexdigest()} != {want}')
-    info['osm'] = {'url': GEOFABRIK, 'last_modified': headers.get('Last-Modified'), 'md5': want,
-                   'bytes': os.path.getsize(pbf)}
+    def fetch_state(state):
+        url = GEOFABRIK.format(state=state)
+        pbf = os.path.join(out, 'osm', f'{state}.osm.pbf')
+        _, headers = get(url, pbf)
+        md5_txt, _ = get(url + '.md5')
+        want = md5_txt.decode().split()[0]
+        h = hashlib.md5()
+        with open(pbf, 'rb') as f:
+            for chunk in iter(lambda: f.read(1 << 20), b''):
+                h.update(chunk)
+        if h.hexdigest() != want:
+            raise SystemExit(f'{state}: md5 mismatch')
+        print(f'  {state}: {os.path.getsize(pbf) / 1e6:.0f} MB', flush=True)
+        return state, {'last_modified': headers.get('Last-Modified'), 'md5': want, 'bytes': os.path.getsize(pbf)}
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        info['osm'] = dict(pool.map(fetch_state, STATES))
 
     print('Census TIGER ADDRFEAT', flush=True)
     year = datetime.date.today().year
-    files = []
+    counties = [c.strip() for c in open(os.path.join(HERE, '..', 'region', 'region_counties.txt')) if c.strip()]
     for y in (year, year - 1, year - 2):
         try:
             listing, _ = get(TIGER.format(year=y))
         except Exception:           # noqa: BLE001 — that year isn't published yet
             continue
-        files = sorted(set(re.findall(rf'tl_{y}_21\d{{3}}_addrfeat\.zip', listing.decode())))
-        if len(files) >= 100:
+        available = set(re.findall(rf'tl_{y}_(\d{{5}})_addrfeat\.zip', listing.decode()))
+        if sum(1 for c in counties if c in available) >= 0.9 * len(counties):
             break
-    if len(files) < 100:
-        sys.exit(f'TIGER: only {len(files)} Kentucky county files found')
+    else:
+        sys.exit('TIGER: no year with the region\'s counties')
+    files = [f'tl_{y}_{c}_addrfeat.zip' for c in counties if c in available]
     base = TIGER.format(year=y)
+    def fetch_county(n):
+        try:
+            get(base + n, os.path.join(out, 'tiger', n))
+            with open(os.path.join(out, 'tiger', n), 'rb') as f:
+                if f.read(2) != b'PK':
+                    raise ValueError('not a zip')
+            return 1
+        except Exception as e:      # noqa: BLE001 — one county's addresses missing isn't fatal
+            print(f'  skipped {n}: {e}', flush=True)
+            try:
+                os.remove(os.path.join(out, 'tiger', n))
+            except OSError:
+                pass
+            return 0
     with concurrent.futures.ThreadPoolExecutor(6) as pool:
-        list(pool.map(lambda n: get(base + n, os.path.join(out, 'tiger', n)), files))
+        got = sum(pool.map(fetch_county, files))
+    files = files[:got] if got == len(files) else [f for f in files if os.path.exists(os.path.join(out, 'tiger', f))]
     info['tiger'] = {'year': y, 'files': len(files)}
 
     print('KYTC speed limits', flush=True)

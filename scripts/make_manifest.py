@@ -15,7 +15,7 @@ import os
 import struct
 import sys
 
-FILES = ['meta.json', 'graph.bin', 'segments.bin', 'names.bin', 'tiles.bin', 'tiles.idx', 'places.json',
+FILES = ['meta.json', 'graphp.bin', 'segments.bin', 'names.bin', 'tiles.bin', 'tiles.idx', 'places.json',
          'streets.bin', 'housenums.bin', 'speeds.bin', 'lanes.bin', 'lanes.json', 'pois.bin', 'pois.json',
          'voice.idx', 'voice.json']
 
@@ -35,7 +35,7 @@ def main():
         _, _, nclips, _, _ = struct.unpack('<4sIIII', f.read(20))
         f.seek(20 + 4 * nclips)
         voice_size = struct.unpack('<I', f.read(4))[0]
-    now = datetime.datetime.utcnow()
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
     manifest = {'version': now.strftime('%Y-%m-%d'), 'built': now.isoformat(timespec='seconds') + 'Z',
                 'region': 'kentucky', 'sources': sources, 'voice_bin_size': voice_size, 'files': files,
                 'total_bytes': sum(f['size'] for f in files)}

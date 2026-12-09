@@ -11,8 +11,8 @@ stations, EV chargers, ATMs). Each POI gets a search key line: its name, brand a
 its type ("gas station fuel"), normalised like the phone's query.
 
 pois.json: {"cats": [label, ...]}
-pois.bin:  '<4sIIIII' NAVP, version, count, name-text bytes, key-text bytes, 0;
-           i32 lat[n], i32 lon[n], u16 place[n], u8 cat[n] (+pad to 4), u32 nameOff[n+1],
+pois.bin:  '<4sIIIII' NAVP, version 2, count, name-text bytes, key-text bytes, 0;
+           i32 lat[n], i32 lon[n], u16 place[n], u16 cat[n] (+pad to 4), u32 nameOff[n+1],
            name text (utf-8), key text (ASCII, one '\\n'-terminated line per POI)
 """
 import array
@@ -194,18 +194,14 @@ def main():
     lat = array.array('i', (round(p[3] * E6) for p in pois))
     lon = array.array('i', (round(p[4] * E6) for p in pois))
     place = array.array('H', (near_town(p[3], p[4]) for p in pois))
-    cat = array.array('B', (p[2] for p in pois))
+    cat = array.array('H', (p[2] for p in pois))      # >255 types once neighbouring states are in
     name_blob = bytearray(); name_off = array.array('I', [0])
     for p in pois:
         name_blob += p[0].encode('utf-8'); name_off.append(len(name_blob))
     keys = ''.join(p[1] + '\n' for p in pois).encode('ascii', 'replace')
     with open(os.path.join(out, 'pois.bin'), 'wb') as f:
-        f.write(struct.pack('<4sIIIII', b'NAVP', 1, n, len(name_blob), len(keys), 0))
-        lat.tofile(f); lon.tofile(f); place.tofile(f)
-        if n % 2:
-            f.write(b'\0\0')
-        cat.tofile(f)
-        f.write(b'\0' * ((4 - n % 4) % 4))
+        f.write(struct.pack('<4sIIIII', b'NAVP', 2, n, len(name_blob), len(keys), 0))
+        lat.tofile(f); lon.tofile(f); place.tofile(f); cat.tofile(f)    # 2n + 2n bytes: stays 4-aligned
         name_off.tofile(f)
         f.write(name_blob)
         f.write(keys)

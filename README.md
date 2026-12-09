@@ -1,6 +1,6 @@
 # navigator-maps
 
-Monthly offline map data for **Navigator**, a turn-by-turn GPS app on a Nokia 2780 (KaiOS 3.1).
+Monthly offline map data (Kentucky plus about 60 miles into each neighbouring state) for **Navigator**, a turn-by-turn GPS app on a Nokia 2780 (KaiOS 3.1).
 
 A GitHub Actions job (`.github/workflows/build-maps.yml`) runs on the 4th of each month (or by hand)
 and publishes a release with everything the phone needs: road graph and shapes, drawing tiles, street
@@ -10,7 +10,8 @@ for a newer release when it's on Wi-Fi and downloads it straight to the SD card.
 | Step | Script |
 |---|---|
 | Download sources | `scripts/fetch_sources.py` |
-| Roads, routing graph, tiles, towns | `build/build_data.py` |
+| Region outline (Kentucky + ~100 km of its 7 neighbours) | `build/region.py`, `region/` |
+| Roads, routing graph, tiles, towns | `build/build_data.py`, `build/build_graph_pages.py` (graph in blocks the phone loads on demand) |
 | Streets + house numbers (OSM + Census ranges) | `build/build_addresses.py`, `build/tiger.py` |
 | Speed limits (KYTC + OSM) | `build/build_speeds.py` |
 | Lanes (OSM `turn:lanes`) | `build/build_lanes.py` |
