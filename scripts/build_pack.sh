@@ -12,6 +12,12 @@ OUT=out/$S
 mkdir -p "$OUT"
 python3 scripts/fetch_sources.py "$SRC" --state "$S"
 PBF="$SRC/osm/$S.osm.pbf"
+if [ "$S" = alaska ]; then
+  # The western Aleutians cross the date line (+172°): a map grid from -180° to +180° would be far too
+  # big for the phone. Keep everything east of the date line (all but the outermost islands).
+  osmium extract -O --bbox -179.99,51,-129,72 --strategy complete_ways -o "$SRC/osm/clip.osm.pbf" "$PBF"
+  mv "$SRC/osm/clip.osm.pbf" "$PBF"
+fi
 python3 -I build/build_data.py "$PBF" "$OUT"
 python3 -I build/build_graph_pages.py "$OUT"
 python3 -I build/build_addresses.py "$PBF" "$OUT" --tiger "$SRC/tiger"

@@ -58,9 +58,9 @@ def get(url, path=None, tries=6):
             print(f'  retry {url}: {e}', flush=True)
 
 
-# State name (Geofabrik) → Census FIPS code, for the lower 48 + DC.
-FIPS = {'alabama': '01', 'arizona': '04', 'arkansas': '05', 'california': '06', 'colorado': '08', 'connecticut': '09',
-        'delaware': '10', 'district-of-columbia': '11', 'florida': '12', 'georgia': '13', 'idaho': '16', 'illinois': '17',
+# State name (Geofabrik) → Census FIPS code, for the 50 states + DC.
+FIPS = {'alabama': '01', 'alaska': '02', 'arizona': '04', 'arkansas': '05', 'california': '06', 'colorado': '08', 'connecticut': '09',
+        'delaware': '10', 'district-of-columbia': '11', 'florida': '12', 'georgia': '13', 'hawaii': '15', 'idaho': '16', 'illinois': '17',
         'indiana': '18', 'iowa': '19', 'kansas': '20', 'kentucky': '21', 'louisiana': '22', 'maine': '23', 'maryland': '24',
         'massachusetts': '25', 'michigan': '26', 'minnesota': '27', 'mississippi': '28', 'missouri': '29', 'montana': '30',
         'nebraska': '31', 'nevada': '32', 'new-hampshire': '33', 'new-jersey': '34', 'new-mexico': '35', 'new-york': '36',
