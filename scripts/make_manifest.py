@@ -20,7 +20,8 @@ FILES = ['meta.json', 'graphp.bin', 'turns.bin', 'segp.bin', 'shapes.bin', 'name
          'voice.idx', 'voice.json']
 # The national backbone and the portal table joining it to this pack (when the build had a backbone).
 BACKBONE = ['portals.bin'] + ['bb-' + f for f in ('meta.json', 'graphp.bin', 'segp.bin', 'shapes.bin', 'names.bin',
-                                                  'tiles.bin', 'tiles.idx', 'places.json', 'exits.bin', 'exits.json', 'chp.bin', 'chedges.bin', 'chid.bin')]
+                                                  'tiles.bin', 'tiles.idx', 'places.json', 'exits.bin', 'exits.json', 'chp.bin', 'chedges.bin', 'chid.bin',
+                                                  'voice.idx', 'voice.json')]
 
 
 def main():
@@ -43,10 +44,13 @@ def main():
             for chunk in iter(lambda: f.read(1 << 20), b''):
                 h.update(chunk)
         files.append({'name': name, 'size': os.path.getsize(p), 'sha256': h.hexdigest()})
-    with open(os.path.join(out, 'voice.idx'), 'rb') as f:
-        _, _, nclips, _, _ = struct.unpack('<4sIIII', f.read(20))
-        f.seek(20 + 4 * nclips)
-        voice_size = struct.unpack('<I', f.read(4))[0]
+    voice_size = 0                  # voice.bin size the indexes expect (the longest one)
+    for idx in ('voice.idx', 'bb-voice.idx'):
+        if os.path.exists(os.path.join(out, idx)):
+            with open(os.path.join(out, idx), 'rb') as f:
+                _, _, nclips, _, _ = struct.unpack('<4sIIII', f.read(20))
+                f.seek(20 + 4 * nclips)
+                voice_size = max(voice_size, struct.unpack('<I', f.read(4))[0])
     meta = json.load(open(os.path.join(out, 'meta.json')))
     now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
     manifest = {'version': now.strftime('%Y-%m-%d'), 'built': now.isoformat(timespec='seconds') + 'Z',

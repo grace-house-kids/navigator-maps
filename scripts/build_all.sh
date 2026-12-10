@@ -34,6 +34,9 @@ BBR="$SRC/backbone-release"
 rm -rf "$BBR"; mkdir -p "$BBR"
 if gh release download backbone -D "$BBR" -p '*.json' -p '*.bin' -p '*.idx' 2>/dev/null; then
   python3 -I build/ch/build_portals.py "$OUT" "$BBR"
+  # Spoken national highway names: the backbone's index into the voice recordings.
+  python3 -I build/voice/remap_voice.py "$BBR" voice/voice-clips.json
+  mv "$BBR/voice.idx" "$OUT/bb-voice.idx"; mv "$BBR/voice.json" "$OUT/bb-voice.json"
   for f in meta.json graphp.bin segp.bin shapes.bin names.bin tiles.bin tiles.idx places.json exits.bin exits.json chp.bin chedges.bin chid.bin; do
     mv "$BBR/$f" "$OUT/bb-$f"
   done

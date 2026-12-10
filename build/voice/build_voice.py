@@ -79,6 +79,35 @@ def spoken_road(label):
     return r
 
 
+def clip_key(text):
+    import hashlib
+    return hashlib.sha1(text.encode()).hexdigest()[:16]
+
+
+def record(texts, work, jobs=8):
+    """Record every text not in the cache yet (work/<sha1>.aac) with speak.swift, `jobs` at a time.
+    Returns text → cache key."""
+    key = {t: clip_key(t) for t in texts}
+    todo = [t for t in texts if not os.path.exists(os.path.join(work, key[t] + '.aac'))]
+    print(f'{len(todo):,} not recorded yet', flush=True)
+    if todo:
+        speak = os.path.join(work, 'speak')
+        if not os.path.exists(speak):
+            subprocess.run(['swiftc', '-O', '-o', speak, os.path.join(HERE, 'speak.swift')], check=True,
+                           stderr=subprocess.DEVNULL)
+        lists = []
+        for j in range(jobs):
+            p = os.path.join(work, f'list{j}.tsv')
+            with open(p, 'w', encoding='utf-8') as f:
+                for t in todo[j::jobs]:
+                    f.write(f'{key[t]}\t{t}\n')
+            lists.append(p)
+        procs = [subprocess.Popen([speak, p, work]) for p in lists]
+        for p in procs:
+            p.wait()
+    return key
+
+
 def main():
     args = sys.argv[1:]
     jobs = 8
@@ -120,26 +149,7 @@ def main():
     place_clip = [clip(p['n']) for p in places]
     print(f'{len(texts):,} clips to record ({len(phrase_clip):,} phrases, {count:,} road labels, {len(places):,} places)')
 
-    # Record (cache keyed by a hash of the text, so re-runs only record what's new).
-    import hashlib
-    key = {t: hashlib.sha1(t.encode()).hexdigest()[:16] for t in texts}
-    todo = [t for t in texts if not os.path.exists(os.path.join(work, key[t] + '.aac'))]
-    print(f'{len(todo):,} not recorded yet')
-    if todo:
-        speak = os.path.join(work, 'speak')
-        if not os.path.exists(speak):
-            subprocess.run(['swiftc', '-O', '-o', speak, os.path.join(HERE, 'speak.swift')], check=True,
-                           stderr=subprocess.DEVNULL)
-        lists = []
-        for j in range(jobs):
-            p = os.path.join(work, f'list{j}.tsv')
-            with open(p, 'w', encoding='utf-8') as f:
-                for t in todo[j::jobs]:
-                    f.write(f'{key[t]}\t{t}\n')
-            lists.append(p)
-        procs = [subprocess.Popen([speak, p, work]) for p in lists]
-        for p in procs:
-            p.wait()
+    key = record(texts, work, jobs)
     missing = [t for t in texts if not os.path.exists(os.path.join(work, key[t] + '.aac'))]
     if missing:
         print(f'WARNING: {len(missing)} clips failed, e.g. {missing[:5]}')
