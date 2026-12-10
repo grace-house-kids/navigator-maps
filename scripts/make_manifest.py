@@ -24,10 +24,18 @@ BACKBONE = ['portals.bin'] + ['bb-' + f for f in ('meta.json', 'graphp.bin', 'se
 
 
 def main():
-    out = sys.argv[1]
-    sources = json.load(open(sys.argv[2])) if len(sys.argv) > 2 and os.path.exists(sys.argv[2]) else {}
+    args = sys.argv[1:]
+    region = 'kentucky'; title = 'Kentucky'
+    if '--region' in args:
+        i = args.index('--region'); region = args[i + 1]; del args[i:i + 2]
+        title = region.replace('-', ' ').title().replace('Of ', 'of ')
+    out = args[0]
+    sources = json.load(open(args[1])) if len(args) > 1 and os.path.exists(args[1]) else {}
     files = []
-    names = FILES + (BACKBONE if os.path.exists(os.path.join(out, 'portals.bin')) else [])
+    # A state pack has its portal table; only the Kentucky pack carries the backbone itself.
+    names = FILES + (['portals.bin'] if os.path.exists(os.path.join(out, 'portals.bin')) else [])
+    if os.path.exists(os.path.join(out, 'bb-meta.json')):
+        names += [f for f in BACKBONE if f != 'portals.bin']
     for name in names:
         p = os.path.join(out, name)
         h = hashlib.sha256()
@@ -39,9 +47,10 @@ def main():
         _, _, nclips, _, _ = struct.unpack('<4sIIII', f.read(20))
         f.seek(20 + 4 * nclips)
         voice_size = struct.unpack('<I', f.read(4))[0]
+    meta = json.load(open(os.path.join(out, 'meta.json')))
     now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
     manifest = {'version': now.strftime('%Y-%m-%d'), 'built': now.isoformat(timespec='seconds') + 'Z',
-                'region': 'kentucky', 'sources': sources, 'voice_bin_size': voice_size, 'files': files,
+                'region': region, 'title': title, 'bounds': meta.get('bounds'), 'sources': sources, 'voice_bin_size': voice_size, 'files': files,
                 'total_bytes': sum(f['size'] for f in files)}
     json.dump(manifest, open(os.path.join(out, 'manifest.json'), 'w'), indent=1)
     print(f"manifest: {len(files)} files, {manifest['total_bytes'] / 1e6:.0f} MB, version {manifest['version']}")

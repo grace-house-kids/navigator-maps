@@ -1,0 +1,78 @@
+name: Build state packs
+
+# One detailed map pack per state (roads, addresses, businesses, exits, turn rules, portals onto the
+# national backbone), each published as release pack-<state>; then packs.json (release 'packs'),
+# the list the phone's Map packs screen downloads from. Monthly after the backbone (1st) and
+# Kentucky (4th) builds, or by hand for some states.
+on:
+  schedule:
+    - cron: '17 7 5 * *'     # 5th of every month, 07:17 UTC
+  workflow_dispatch:
+    inputs:
+      states:
+        description: 'States to build, space-separated (Geofabrik names, e.g. "illinois new-york"), or "all"'
+        default: 'all'
+
+permissions:
+  contents: write
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      states: ${{ steps.s.outputs.states }}
+    steps:
+      - id: s
+        run: |
+          ALL="alabama arizona arkansas california colorado connecticut delaware district-of-columbia florida georgia idaho illinois indiana iowa kansas louisiana maine maryland massachusetts michigan minnesota mississippi missouri montana nebraska nevada new-hampshire new-jersey new-mexico new-york north-carolina north-dakota ohio oklahoma oregon pennsylvania rhode-island south-carolina south-dakota tennessee texas utah vermont virginia washington west-virginia wisconsin wyoming"
+          S="${{ github.event.inputs.states }}"
+          [ -z "$S" ] || [ "$S" = all ] && S="$ALL"
+          echo "states=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1].split()))' "$S")" >> "$GITHUB_OUTPUT"
+
+  pack:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 6          # gentle on Geofabrik and the Census servers
+      matrix:
+        state: ${{ fromJson(needs.plan.outputs.states) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install osmium
+        run: sudo apt-get update -q && sudo apt-get install -y -q osmium-tool
+      - name: Free disk space (big states)
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /
+      - name: Build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/build_pack.sh ${{ matrix.state }}
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          S=${{ matrix.state }}
+          cd out/$S
+          V=$(python3 -c "import json; print(json.load(open('manifest.json'))['version'])")
+          T=$(python3 -c "import json; print(json.load(open('manifest.json'))['title'])")
+          printf '%s map pack for Navigator, built %s.\n\nMap data © OpenStreetMap contributors (ODbL). Address ranges: US Census TIGER/Line.\n' "$T" "$V" > notes.md
+          FILES=$(python3 -c "import json; print(' '.join(f['name'] for f in json.load(open('manifest.json'))['files']))")
+          gh release delete "pack-$S" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "pack-$S" --title "$T map pack $V" --notes-file notes.md --latest=false manifest.json $FILES
+
+  index:
+    needs: pack
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: packs.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          python3 scripts/make_packs_index.py packs.json
+          gh release delete packs --yes --cleanup-tag 2>/dev/null || true
+          gh release create packs --title "Map pack list" --notes "The map packs Navigator can download." --latest=false packs.json

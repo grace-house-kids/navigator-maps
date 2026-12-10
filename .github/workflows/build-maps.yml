@@ -38,4 +38,5 @@ jobs:
           FILES=$(python3 -c "import json; print(' '.join(f['name'] for f in json.load(open('manifest.json'))['files']))")
           gh release create "$TAG" --title "Kentucky maps $V" --notes-file notes.md --latest manifest.json $FILES
           # Keep the three newest releases.
-          gh release list --limit 50 --json tagName --jq '.[3:][].tagName' | xargs -r -n1 gh release delete --yes --cleanup-tag
+          # (Only Kentucky map releases: the backbone and state packs have releases of their own.)
+          gh release list --limit 100 --json tagName --jq '[.[].tagName | select(startswith("maps-"))] | .[3:][]' | xargs -r -n1 gh release delete --yes --cleanup-tag

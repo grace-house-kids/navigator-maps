@@ -58,7 +58,29 @@ def get(url, path=None, tries=6):
             print(f'  retry {url}: {e}', flush=True)
 
 
+# State name (Geofabrik) → Census FIPS code, for the lower 48 + DC.
+FIPS = {'alabama': '01', 'arizona': '04', 'arkansas': '05', 'california': '06', 'colorado': '08', 'connecticut': '09',
+        'delaware': '10', 'district-of-columbia': '11', 'florida': '12', 'georgia': '13', 'idaho': '16', 'illinois': '17',
+        'indiana': '18', 'iowa': '19', 'kansas': '20', 'kentucky': '21', 'louisiana': '22', 'maine': '23', 'maryland': '24',
+        'massachusetts': '25', 'michigan': '26', 'minnesota': '27', 'mississippi': '28', 'missouri': '29', 'montana': '30',
+        'nebraska': '31', 'nevada': '32', 'new-hampshire': '33', 'new-jersey': '34', 'new-mexico': '35', 'new-york': '36',
+        'north-carolina': '37', 'north-dakota': '38', 'ohio': '39', 'oklahoma': '40', 'oregon': '41', 'pennsylvania': '42',
+        'rhode-island': '44', 'south-carolina': '45', 'south-dakota': '46', 'tennessee': '47', 'texas': '48', 'utah': '49',
+        'vermont': '50', 'virginia': '51', 'washington': '53', 'west-virginia': '54', 'wisconsin': '55', 'wyoming': '56'}
+
+
 def main():
+    global STATES
+    args = sys.argv[1:]
+    # --state <name>: a single-state pack (that state's extract, all its counties' address ranges, no
+    # KYTC unless it's Kentucky). Without it: the Kentucky region (Kentucky + neighbours).
+    state = None
+    if '--state' in args:
+        i = args.index('--state'); state = args[i + 1]; del args[i:i + 2]
+        if state not in FIPS:
+            sys.exit(f'unknown state {state}')
+        STATES = [state]
+    sys.argv[1:] = args
     out = sys.argv[1]
     os.makedirs(os.path.join(out, 'tiger'), exist_ok=True)
     os.makedirs(os.path.join(out, 'osm'), exist_ok=True)
@@ -85,13 +107,18 @@ def main():
 
     print('Census TIGER ADDRFEAT', flush=True)
     year = datetime.date.today().year
-    counties = [c.strip() for c in open(os.path.join(HERE, '..', 'region', 'region_counties.txt')) if c.strip()]
+    counties = [] if state else [c.strip() for c in open(os.path.join(HERE, '..', 'region', 'region_counties.txt')) if c.strip()]
     for y in (year, year - 1, year - 2):
         try:
             listing, _ = get(TIGER.format(year=y))
         except Exception:           # noqa: BLE001 — that year isn't published yet
             continue
         available = set(re.findall(rf'tl_{y}_(\d{{5}})_addrfeat\.zip', listing.decode()))
+        if state:
+            counties = sorted(c for c in available if c.startswith(FIPS[state]))
+            if counties:
+                break
+            continue
         if sum(1 for c in counties if c in available) >= 0.9 * len(counties):
             break
     else:
@@ -116,6 +143,11 @@ def main():
         got = sum(pool.map(fetch_county, files))
     files = files[:got] if got == len(files) else [f for f in files if os.path.exists(os.path.join(out, 'tiger', f))]
     info['tiger'] = {'year': y, 'files': len(files)}
+
+    if state and state != 'kentucky':
+        json.dump(info, open(os.path.join(out, 'sources.json'), 'w'), indent=1)
+        print(json.dumps(info, indent=1))
+        return
 
     print('KYTC speed limits', flush=True)
     offset = 0; total = 0
