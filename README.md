@@ -20,7 +20,7 @@ for a newer release when it's on Wi-Fi and downloads it straight to the SD card.
 | Manifest (sizes + sha256) | `scripts/make_manifest.py` |
 
 The voice recordings themselves are made on a Mac (`build/voice/build_voice.py`, `speak.swift`) and are
-not in this repository; `voice/voice-clips.json` lists their text and offsets so the index can be
+not in this repository; `voice/voice-clips.json.gz` lists their text and offsets so the index can be
 rebuilt for new map data.
 
 ## Data sources and licences

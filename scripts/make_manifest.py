@@ -3,10 +3,10 @@
 
     python3 scripts/make_manifest.py out/kentucky [sources/sources.json]
 
-{"version": "2026-12-09", "built": ..., "sources": {...}, "voice_bin_size": N,
+{"version": "2026-12-09", "built": ..., "sources": {...}, "voice_files": {"voice.bin": N, ...},
  "files": [{"name", "size", "sha256"}, ...]}
-voice.bin itself isn't in the release (Mac-recorded, already on the phone); voice_bin_size is the
-size the new voice.idx expects, so the phone can tell whether its voice.bin fits.
+The voice files (voice.bin, voice-2.bin, …) aren't in the release (Mac-recorded, copied to the phone
+over USB); voice_files is how many bytes of each the new indexes read, so a mismatch is easy to spot.
 """
 import datetime
 import hashlib
@@ -22,6 +22,28 @@ FILES = ['meta.json', 'graphp.bin', 'turns.bin', 'segp.bin', 'shapes.bin', 'name
 BACKBONE = ['portals.bin'] + ['bb-' + f for f in ('meta.json', 'graphp.bin', 'segp.bin', 'shapes.bin', 'names.bin',
                                                   'tiles.bin', 'tiles.idx', 'places.json', 'exits.bin', 'exits.json', 'chp.bin', 'chedges.bin', 'chid.bin',
                                                   'voice.idx', 'voice.json')]
+
+
+def voice_files(out):
+    """Bytes of each voice file (voice.bin, voice-2.bin, …) that this folder's voice indexes read."""
+    voice_need = {}
+    for base in ('voice', 'bb-voice'):
+        idx = os.path.join(out, base + '.idx')
+        if not os.path.exists(idx):
+            continue
+        with open(idx, 'rb') as f:
+            _, ver, nclips, _, _ = struct.unpack('<4sIIII', f.read(20))
+            if ver >= 2:
+                nfiles, = struct.unpack('<I', f.read(4))
+                need = struct.unpack(f'<{nfiles}I', f.read(4 * nfiles))
+                names = json.load(open(os.path.join(out, base + '.json')))['files']
+            else:
+                f.seek(20 + 4 * nclips)
+                need = struct.unpack('<I', f.read(4)); names = ['voice.bin']
+        for n, b in zip(names, need):
+            if b:                               # files this map never reads are left out
+                voice_need[n] = max(voice_need.get(n, 0), b)
+    return voice_need
 
 
 def main():
@@ -44,17 +66,11 @@ def main():
             for chunk in iter(lambda: f.read(1 << 20), b''):
                 h.update(chunk)
         files.append({'name': name, 'size': os.path.getsize(p), 'sha256': h.hexdigest()})
-    voice_size = 0                  # voice.bin size the indexes expect (the longest one)
-    for idx in ('voice.idx', 'bb-voice.idx'):
-        if os.path.exists(os.path.join(out, idx)):
-            with open(os.path.join(out, idx), 'rb') as f:
-                _, _, nclips, _, _ = struct.unpack('<4sIIII', f.read(20))
-                f.seek(20 + 4 * nclips)
-                voice_size = max(voice_size, struct.unpack('<I', f.read(4))[0])
+    voice_need = voice_files(out)
     meta = json.load(open(os.path.join(out, 'meta.json')))
     now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
     manifest = {'version': now.strftime('%Y-%m-%d'), 'built': now.isoformat(timespec='seconds') + 'Z',
-                'region': region, 'title': title, 'bounds': meta.get('bounds'), 'sources': sources, 'voice_bin_size': voice_size, 'files': files,
+                'region': region, 'title': title, 'bounds': meta.get('bounds'), 'sources': sources, 'voice_files': voice_need, 'files': files,
                 'total_bytes': sum(f['size'] for f in files)}
     json.dump(manifest, open(os.path.join(out, 'manifest.json'), 'w'), indent=1)
     print(f"manifest: {len(files)} files, {manifest['total_bytes'] / 1e6:.0f} MB, version {manifest['version']}")

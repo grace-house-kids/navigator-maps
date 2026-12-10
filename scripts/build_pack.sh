@@ -27,7 +27,7 @@ python3 -I build/build_exits.py "$OUT"
 python3 -I build/build_pois.py "$PBF" "$OUT"
 python3 -I build/build_seg_pages.py "$OUT"
 python3 -I build/order_segments.py "$OUT"
-python3 -I build/voice/remap_voice.py "$OUT" voice/voice-clips.json
+python3 -I build/voice/remap_voice.py "$OUT" voice/voice-clips.json.gz
 BBR="$SRC/backbone-release"
 rm -rf "$BBR"; mkdir -p "$BBR"
 gh release download backbone -D "$BBR" -p graph.bin -p chid.bin -p meta.json
