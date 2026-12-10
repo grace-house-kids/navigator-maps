@@ -392,6 +392,8 @@ def main():
     recs = array.array('i')
     for st in streets:
         for num, la, lo in sorted(st['addrs'], key=lambda r: (r[0] & ~ESTIMATED, r[0])):
+            if not 0 <= (num & ~ESTIMATED) <= 10_000_000:
+                continue                     # junk in the data ("1234567890"): no real house number is this big
             recs.extend((num, la, lo))
         addr_off.append(len(recs) // 3)
     with open(os.path.join(out, 'streets.bin'), 'wb') as f:

@@ -35,7 +35,7 @@ jobs:
     timeout-minutes: 340
     strategy:
       fail-fast: false
-      max-parallel: 6          # gentle on Geofabrik and the Census servers
+      max-parallel: 4          # gentle on Geofabrik (it refused connections at 6) and the Census servers
       matrix:
         state: ${{ fromJson(needs.plan.outputs.states) }}
     steps:

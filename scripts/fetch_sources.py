@@ -91,7 +91,7 @@ def main():
     def fetch_state(state):
         url = GEOFABRIK.format(state=state)
         pbf = os.path.join(out, 'osm', f'{state}.osm.pbf')
-        _, headers = get(url, pbf)
+        _, headers = get(url, pbf, tries=10)     # Geofabrik refuses connections for a while when busy
         md5_txt, _ = get(url + '.md5')
         want = md5_txt.decode().split()[0]
         h = hashlib.md5()
