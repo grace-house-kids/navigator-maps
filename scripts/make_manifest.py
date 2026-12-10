@@ -15,7 +15,7 @@ import os
 import struct
 import sys
 
-FILES = ['meta.json', 'graphp.bin', 'segp.bin', 'shapes.bin', 'names.bin', 'tiles.bin', 'tiles.idx', 'places.json',
+FILES = ['meta.json', 'graphp.bin', 'turns.bin', 'segp.bin', 'shapes.bin', 'names.bin', 'tiles.bin', 'tiles.idx', 'places.json',
          'streets.bin', 'housenums.bin', 'lanes.bin', 'lanes.json', 'exits.bin', 'exits.json', 'pois.bin', 'pois.json',
          'voice.idx', 'voice.json']
 # The national backbone and the portal table joining it to this pack (when the build had a backbone).

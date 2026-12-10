@@ -150,6 +150,81 @@ def node_delays(roads_pbf, opl):
     return out
 
 
+def read_restrictions(pbf, opl):
+    """OSM turn restrictions for cars: [(kind 'no'|'only', from way, via node, to way)]. Restrictions via
+    a way (rather than a node) are skipped."""
+    run('osmium', 'tags-filter', '--overwrite', '-R', '-f', 'opl', '-o', opl, pbf, 'r/type=restriction')
+    out = []
+    with open(opl, encoding='utf-8') as f:
+        for line in f:
+            if not line.startswith('r'):
+                continue
+            tags = {}; members = ''
+            for p in line.rstrip('\n').split(' '):
+                if p.startswith('T'):
+                    tags = parse_tags(p[1:])
+                elif p.startswith('M'):
+                    members = p[1:]
+            kind = tags.get('restriction:motorcar') or tags.get('restriction:motor_vehicle') or tags.get('restriction') or ''
+            if any(x in tags.get('except', '') for x in ('motorcar', 'motor_vehicle')) or 'restriction:conditional' in tags:
+                continue
+            prefix = kind.split('_')[0]
+            if prefix not in ('no', 'only') or kind == 'no_entry' or kind == 'no_exit':
+                continue
+            frm = via = to = None
+            for m in members.split(','):
+                if '@' not in m:
+                    continue
+                ref, role = m.split('@', 1)
+                if role == 'from' and ref[0] == 'w' and frm is None: frm = int(ref[1:])
+                elif role == 'to' and ref[0] == 'w' and to is None: to = int(ref[1:])
+                elif role == 'via':
+                    via = int(ref[1:]) if ref[0] == 'n' else -1
+            if frm and to and via and via > 0:
+                out.append((prefix, frm, via, to))
+    return out
+
+
+def write_turns(out, restrictions, way_pieces, vindex, newid, offsets, e_seg):
+    """turns.bin: banned (arriving edge, leaving edge) pairs. 'no_left_turn' etc. ban one pair;
+    'only_straight_on' etc. ban every other way out of the junction.
+
+    '<4sII' NAVT, version 1, n; u32 from[n] (sorted), u32 to[n]
+    """
+    edge_of = {}
+    for v in range(len(offsets) - 1):
+        for e in range(offsets[v], offsets[v + 1]):
+            edge_of[e_seg[e]] = e
+    banned = set(); used = 0
+    for kind, fw, via, tw in restrictions:
+        vv = vindex.get(via)
+        if vv is None:
+            continue
+        a = None; b = None
+        for s_, first, last in way_pieces.get(fw, ()):
+            if last == via and first != via: a = edge_of.get(s_)                       # forward into via
+            elif first == via and last != via: a = edge_of.get(s_ | (1 << 31))         # backward into via
+        for s_, first, last in way_pieces.get(tw, ()):
+            if first == via and last != via: b = edge_of.get(s_)
+            elif last == via and first != via: b = edge_of.get(s_ | (1 << 31))
+        if a is None or b is None:
+            continue
+        v = newid[vv]
+        if kind == 'no':
+            banned.add((a, b))
+        else:
+            for f in range(offsets[v], offsets[v + 1]):
+                if f != b:
+                    banned.add((a, f))
+        used += 1
+    pairs = sorted(banned)
+    with open(os.path.join(out, 'turns.bin'), 'wb') as f:
+        f.write(struct.pack('<4sII', b'NAVT', 1, len(pairs)))
+        array.array('I', [p[0] for p in pairs]).tofile(f)
+        array.array('I', [p[1] for p in pairs]).tofile(f)
+    print(f'   turns.bin: {used} of {len(restrictions)} restrictions → {len(pairs)} banned turns')
+
+
 def piece_delay(piece, delays):
     """Waiting along a piece travelled first → last node (the first node belongs to the previous piece):
     (seconds, 1 if the last node is a stop). Stops within SAME_STOP_M of the previous one count once,
@@ -227,6 +302,10 @@ def main():
     run('osmium', 'tags-filter', '--overwrite', '-o', roads_pbf, pbf, 'w/highway=' + ','.join(CLASSES))
     run('osmium', 'add-locations-to-ways', '--overwrite', '-f', 'opl', '-o', roads_opl, roads_pbf)
     run('osmium', 'tags-filter', '--overwrite', '-f', 'opl', '-o', places_opl, pbf, 'n/place=' + ','.join(PLACE_TYPES))
+    restrictions = [] if MAJOR_ONLY else read_restrictions(pbf, os.path.join(work, 'restrictions.opl'))
+    restr_ways = {r[1] for r in restrictions} | {r[3] for r in restrictions}
+    way_pieces = {}             # way id → [(provisional segment, first node, last node)] (restricted ways only)
+    print(f'   {len(restrictions)} turn restrictions')
     delays = node_delays(roads_pbf, os.path.join(work, 'delays.opl'))
     print(f'   {len(delays)} traffic lights / stop signs / signalled crossings')
 
@@ -314,6 +393,8 @@ def main():
                     pf, ef = piece_delay(piece, delays)
                     pb, eb = piece_delay(piece[::-1], delays)
                     seg_pen_f.append(pf); seg_pen_b.append(pb); seg_endsig.append(ef | (eb << 1))
+                    if wid in restr_ways:
+                        way_pieces.setdefault(wid, []).append((len(seg_class) - 1, piece[0][0], piece[-1][0]))
                     seg_oneway.append(oneway)
                     seg_from.append(a)
                     seg_to.append(b)
@@ -415,6 +496,7 @@ def main():
         offsets.append(len(e_target))
     del out_edges
     ne = len(e_target)
+    write_turns(out, restrictions, way_pieces, vindex, newid, offsets, e_seg)
     lat_e6 = array.array('i', (round(vlat[old] * E6) for old in order))
     lon_e6 = array.array('i', (round(vlon[old] * E6) for old in order))
     print(f'   {ne} directed edges')
