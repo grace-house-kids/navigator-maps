@@ -9,6 +9,7 @@
 # graph.bin for portal tables).
 set -e
 cd "$(dirname "$0")/.."
+python3 -I build/test_rules.py            # which roads and barriers a car may use
 SRC=sources/backbone
 OUT=out/backbone
 mkdir -p "$SRC" "$OUT"

@@ -11,7 +11,7 @@ for a newer release when it's on Wi-Fi and downloads it straight to the SD card.
 |---|---|
 | Download sources | `scripts/fetch_sources.py` |
 | Region outline (Kentucky + ~100 km of its 7 neighbours) | `build/region.py`, `region/` |
-| Roads, routing graph, tiles, towns | `build/build_data.py`, `build/build_graph_pages.py` (graph in blocks the phone loads on demand) |
+| Roads, routing graph, tiles, towns | `build/build_data.py`, `build/build_graph_pages.py` (graph in blocks the phone loads on demand). Only roads a car may use: `car_allowed` / `barrier_blocks`, tested by `build/test_rules.py` |
 | Streets + house numbers (OSM + Census ranges) | `build/build_addresses.py`, `build/tiger.py` |
 | Speed limits (KYTC + OSM) | `build/build_speeds.py` |
 | Lanes (OSM `turn:lanes`) | `build/build_lanes.py` |
@@ -25,7 +25,10 @@ rebuilt for new map data.
 
 ## Data sources and licences
 
-- Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL. The released
-  files are a derived database under the ODbL.
+The released map files are a database made from OpenStreetMap data, available under the
+[ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/); see [LICENSE.md](LICENSE.md), which every release includes.
+
+- Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL.
 - Address ranges: [US Census TIGER/Line](https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html) (public domain).
+- Towns and state boundaries: US Census Bureau Gazetteer and cartographic boundary files (public domain).
 - Speed limits: [Kentucky Transportation Cabinet](https://transportation.ky.gov/Planning/Pages/HIS-Extracts.aspx) State Road Speed Limits (CC0).

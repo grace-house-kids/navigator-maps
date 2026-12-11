@@ -3,6 +3,7 @@
 # Needs: python3, osmium-tool. Output: out/kentucky/ (the files the phone downloads).
 set -e
 cd "$(dirname "$0")/.."
+python3 -I build/test_rules.py            # which roads and barriers a car may use
 SRC=sources
 OUT=out/kentucky
 mkdir -p "$OUT"

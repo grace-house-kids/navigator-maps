@@ -57,10 +57,10 @@ jobs:
           cd out/$S
           V=$(python3 -c "import json; print(json.load(open('manifest.json'))['version'])")
           T=$(python3 -c "import json; print(json.load(open('manifest.json'))['title'])")
-          printf '%s map pack for Navigator, built %s.\n\nMap data © OpenStreetMap contributors (ODbL). Address ranges: US Census TIGER/Line.\n' "$T" "$V" > notes.md
+          printf '%s map pack for Navigator, built %s.\n\nMap data © OpenStreetMap contributors. Address ranges, towns and state boundaries: US Census Bureau (public domain).\n\nLicence: ODbL 1.0 (https://opendatacommons.org/licenses/odbl/1-0/), see LICENSE.md.\n' "$T" "$V" > notes.md
           FILES=$(python3 -c "import json; print(' '.join(f['name'] for f in json.load(open('manifest.json'))['files']))")
           gh release delete "pack-$S" --yes --cleanup-tag 2>/dev/null || true
-          gh release create "pack-$S" --title "$T map pack $V" --notes-file notes.md --latest=false manifest.json $FILES
+          gh release create "pack-$S" --title "$T map pack $V" --notes-file notes.md --latest=false manifest.json $FILES "$GITHUB_WORKSPACE/LICENSE.md"
 
   index:
     needs: pack

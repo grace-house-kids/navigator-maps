@@ -6,6 +6,7 @@
 # its neighbours, with the backbone files) is build_all.sh.
 set -e
 cd "$(dirname "$0")/.."
+python3 -I build/test_rules.py            # which roads and barriers a car may use
 S=$1
 SRC=sources/$S
 OUT=out/$S

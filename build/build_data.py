@@ -116,6 +116,58 @@ def read_ways(opl_path):
             yield wid, tags, nodes
 
 
+# Who may drive a way: the most specific of motorcar, motor_vehicle, vehicle, access decides (so
+# access=no + motor_vehicle=yes is drivable). Ways only for farm/forest/emergency/bus traffic, by permit, or
+# marked disused/abandoned are left out of routing.
+CAR_DENY = {'no', 'private', 'agricultural', 'forestry', 'agricultural;forestry', 'emergency', 'psv', 'bus', 'permit',
+            'military', 'official'}
+
+
+def car_allowed(tags):
+    if tags.get('area') == 'yes' or tags.get('disused') == 'yes' or tags.get('abandoned') == 'yes':
+        return False
+    for key in ('motorcar', 'motor_vehicle', 'vehicle', 'access'):
+        v = tags.get(key)
+        if v is not None:
+            return v.split(';')[0].strip() not in CAR_DENY
+    return True
+
+
+# Barriers across a road (OSM node barrier=*): cars pass these unless the node says otherwise (as in OSRM's
+# car profile); every other barrier (bollard, block, jersey_barrier, chain, ...) stops a car.
+BARRIER_PASS = {'gate', 'lift_gate', 'swing_gate', 'cattle_grid', 'border_control', 'toll_booth', 'sally_port',
+                'entrance', 'height_restrictor', 'arch', 'coupure', 'no'}
+
+
+def barrier_blocks(tags):
+    b = tags.get('barrier')
+    if not b:
+        return False
+    for key in ('motorcar', 'motor_vehicle', 'vehicle', 'access'):
+        v = tags.get(key)
+        if v is not None:
+            return v.split(';')[0].strip() in CAR_DENY
+    return b not in BARRIER_PASS
+
+
+def blocking_barriers(roads_pbf, opl):
+    """OSM ids of barrier nodes on the roads that a car can't pass (see barrier_blocks)."""
+    run('osmium', 'tags-filter', '--overwrite', '-f', 'opl', '-o', opl, roads_pbf, 'n/barrier')
+    out = set()
+    with open(opl, encoding='utf-8') as f:
+        for line in f:
+            if not line.startswith('n'):
+                continue
+            parts = line.rstrip('\n').split(' ')
+            tags = {}
+            for p in parts:
+                if p.startswith('T'):
+                    tags = parse_tags(p[1:])
+            if barrier_blocks(tags):
+                out.add(int(parts[0][1:]))
+    return out
+
+
 MAJOR = ('motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link')
 MAJOR_ONLY = False
 
@@ -307,6 +359,7 @@ def main():
     way_pieces = {}             # way id → [(provisional segment, first node, last node)] (restricted ways only)
     print(f'   {len(restrictions)} turn restrictions')
     delays = node_delays(roads_pbf, os.path.join(work, 'delays.opl'))
+    blocked = blocking_barriers(roads_pbf, os.path.join(work, 'barriers.opl'))
     print(f'   {len(delays)} traffic lights / stop signs / signalled crossings')
 
     # ---- 2. Find intersections: nodes used by >1 way, plus way endpoints ----
@@ -316,16 +369,18 @@ def main():
     for wid, tags, nodes in read_ways(roads_opl):
         if tags.get('highway') not in CLASSES or len(nodes) < 2:
             continue
-        if tags.get('access') in ('no', 'private') or tags.get('motor_vehicle') in ('no', 'private'):
-            continue
-        if tags.get('area') == 'yes':
+        if not car_allowed(tags):
             continue
         ways += 1
         for i, (nid, _, _) in enumerate(nodes):
             c = use.get(nid, 0)
             use[nid] = c + (2 if i in (0, len(nodes) - 1) else 1)
     vertex_ids = {nid for nid, c in use.items() if c >= 2}
+    # A barrier a car can't pass splits the road there; each side gets its own dead end (below).
+    blocked = {nid for nid in blocked if nid in use}
+    vertex_ids |= blocked
     del use
+    print(f'   {len(blocked)} barriers cars can\'t pass (bollards, blocks, ...)')
     print(f'   {ways} drivable ways, {len(vertex_ids)} intersections/endpoints')
 
     # ---- 3. Split ways into segments between intersections ----
@@ -360,7 +415,7 @@ def main():
         hw = tags.get('highway')
         if hw not in CLASSES or len(nodes) < 2:
             continue
-        if tags.get('access') in ('no', 'private') or tags.get('motor_vehicle') in ('no', 'private') or tags.get('area') == 'yes':
+        if not car_allowed(tags):
             continue
         cls, default_mph = CLASSES[hw]
         speed = parse_speed(tags.get('maxspeed'), default_mph)
@@ -383,8 +438,10 @@ def main():
             if nodes[i][0] in vertex_ids or i == len(nodes) - 1:
                 piece = nodes[start:i + 1]
                 length = sum(haversine(piece[k][1], piece[k][2], piece[k + 1][1], piece[k + 1][2]) for k in range(len(piece) - 1))
-                a = vertex(*piece[0])
-                b = vertex(*piece[-1])
+                # At a blocking barrier each piece ends in a vertex of its own (a negative id, not an OSM
+                # node), so no route passes through it.
+                a = vertex(-(len(vlat) + 1), *piece[0][1:]) if piece[0][0] in blocked else vertex(*piece[0])
+                b = vertex(-(len(vlat) + 1), *piece[-1][1:]) if piece[-1][0] in blocked else vertex(*piece[-1])
                 if a != b or length > 1:
                     seg_class.append(cls)
                     seg_name.append(nid_label)

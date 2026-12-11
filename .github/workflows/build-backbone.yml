@@ -45,7 +45,7 @@ jobs:
           set -e
           cd out/backbone
           gh release delete backbone --yes --cleanup-tag 2>/dev/null || true
-          printf 'National backbone for Navigator (major roads of the 48 joined states + DC, with shortcuts).\n\nMap data © OpenStreetMap contributors (ODbL).\n' > notes.md
+          printf 'National backbone for Navigator (major roads of the 48 joined states + DC, with shortcuts).\n\nMap data © OpenStreetMap contributors. Towns: US Census Bureau (public domain).\n\nLicence: ODbL 1.0 (https://opendatacommons.org/licenses/odbl/1-0/), see LICENSE.md.\n' > notes.md
           gh release create backbone --title "US backbone $(date -u +%Y-%m-%d)" --notes-file notes.md --latest=false \
             meta.json graphp.bin segp.bin shapes.bin names.bin tiles.bin tiles.idx places.json exits.bin exits.json \
-            chp.bin chedges.bin chid.bin graph.bin major.osm.pbf
+            chp.bin chedges.bin chid.bin graph.bin major.osm.pbf "$GITHUB_WORKSPACE/LICENSE.md"
