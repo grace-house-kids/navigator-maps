@@ -23,6 +23,13 @@ The voice recordings themselves are made on a Mac (`build/voice/build_voice.py`,
 not in this repository; `voice/voice-clips.json.gz` lists their text and offsets so the index can be
 rebuilt for new map data.
 
+## Keeping it running
+
+Nobody has to do anything for the maps to stay current. GitHub pauses scheduled workflows in public repositories
+after 60 days without activity, so `.github/workflows/keepalive.yml` runs on the 15th of each month: it commits the
+date to `.github/last-active.txt` (activity) and switches the three build workflows back on if GitHub paused them.
+Before pushing from a local copy, `git pull` first (that monthly commit lands on `main`).
+
 ## Data sources and licences
 
 The released map files are a database made from OpenStreetMap data, available under the
