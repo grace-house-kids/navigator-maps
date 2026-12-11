@@ -10,7 +10,7 @@ Output files (all little-endian), described in FORMAT.md:
   segments.bin  road pieces between intersections: class, name, length, shape
   names.bin     road names
   tiles.bin/.idx  road shapes bucketed into a lat/lon grid, for drawing
-  places.json   cities / towns / villages with their nearest intersection
+  places.json   cities / towns / villages with their nearest intersection and state ('s')
   meta.json     sizes, bounds, build date, attribution
 """
 import array
@@ -627,6 +627,9 @@ def main():
                 pop = 0
             places.append({'n': tags['name'], 't': tags['place'], 'lat': round(lat, 5), 'lon': round(lon, 5),
                            'v': best, 'p': pop, 'c': tags.get('is_in:county') or tags.get('addr:county') or ''})
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from place_states import add_states          # 's': "KY", from the Census state boundaries
+    add_states(places)
     rank = {t: i for i, t in enumerate(PLACE_TYPES)}
     places.sort(key=lambda p: (rank[p['t']], -p['p'], p['n']))
     with open(os.path.join(out, 'places.json'), 'w', encoding='utf-8') as f:
