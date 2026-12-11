@@ -630,6 +630,12 @@ def main():
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from place_states import add_states          # 's': "KY", from the Census state boundaries
     add_states(places)
+    # A state map also gets its state's towns that OSM has no place node for (Fort Knox, KY is only
+    # a military area there), from the Census place list; routed to by position (no v).
+    from census_places import missing, STATE_OF_REGION
+    region = os.path.basename(os.path.normpath(out))
+    if places and region in STATE_OF_REGION:
+        places += missing(places, {STATE_OF_REGION[region]})
     rank = {t: i for i, t in enumerate(PLACE_TYPES)}
     places.sort(key=lambda p: (rank[p['t']], -p['p'], p['n']))
     with open(os.path.join(out, 'places.json'), 'w', encoding='utf-8') as f:
