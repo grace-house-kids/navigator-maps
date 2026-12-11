@@ -32,7 +32,7 @@ Before pushing from a local copy, `git pull` first (that monthly commit lands on
 
 ## Data sources and licences
 
-The released map files are a database made from OpenStreetMap data, available under the
+The scripts in this repository are MIT-licensed ([LICENSE-CODE](LICENSE-CODE)). The released map files are a database made from OpenStreetMap data, available under the
 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/); see [LICENSE.md](LICENSE.md), which every release includes.
 
 - Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL.

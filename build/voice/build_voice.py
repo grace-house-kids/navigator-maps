@@ -64,7 +64,7 @@ def phrases():
 
 
 def spoken_road(label):
-    """How to say a road label: "Connersville Pike (KY 32)" → "Connersville Pike"; "KY 32" → "Kentucky 32"."""
+    """How to say a road label: "Nicholasville Road (US 27)" → "Nicholasville Road"; "KY 4" → "Kentucky 4"."""
     m = re.match(r'^(.*?)\s*\(([^)]*)\)$', label)
     base, ref = (m.group(1), m.group(2)) if m else (label, '')
     base = base.split(';')[0].strip()
