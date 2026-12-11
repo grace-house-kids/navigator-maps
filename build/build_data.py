@@ -168,6 +168,33 @@ def blocking_barriers(roads_pbf, opl):
     return out
 
 
+def drivable(tags, nodes):
+    """A way the routing graph uses (the same test everywhere the way splitting is replayed)."""
+    return tags.get('highway') in CLASSES and len(nodes) >= 2 and car_allowed(tags)
+
+
+def replay_split(opl):
+    """For scripts that replay this build's way splitting (speeds, lanes, exits): (vertex_ids, blocked), the
+    OSM nodes where ways are cut into pieces and the blocking barriers among them (saved by the build)."""
+    use = {}
+    for _, tags, nodes in read_ways(opl):
+        if drivable(tags, nodes):
+            for i, (nid, _, _) in enumerate(nodes):
+                use[nid] = use.get(nid, 0) + (2 if i in (0, len(nodes) - 1) else 1)
+    vertex_ids = {nid for nid, c in use.items() if c >= 2}
+    blocked = set()
+    path = os.path.join(os.path.dirname(opl), 'blocked_nodes.bin')
+    if os.path.exists(path):
+        a = array.array('q'); a.frombytes(open(path, 'rb').read()); blocked = set(a)
+    return vertex_ids | blocked, blocked
+
+
+def keep_piece(piece, length, blocked):
+    """Does the build keep this piece as a segment? (Same rule as main(): a piece that starts and ends at one
+    node is dropped when it's tiny, unless a blocking barrier gives its ends vertices of their own.)"""
+    return piece[0][0] != piece[-1][0] or length > 1 or piece[0][0] in blocked or piece[-1][0] in blocked
+
+
 MAJOR = ('motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link')
 MAJOR_ONLY = False
 
@@ -380,6 +407,7 @@ def main():
     blocked = {nid for nid in blocked if nid in use}
     vertex_ids |= blocked
     del use
+    array.array('q', sorted(blocked)).tofile(open(os.path.join(work, 'blocked_nodes.bin'), 'wb'))   # for replay_split()
     print(f'   {len(blocked)} barriers cars can\'t pass (bollards, blocks, ...)')
     print(f'   {ways} drivable ways, {len(vertex_ids)} intersections/endpoints')
 

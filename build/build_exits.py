@@ -23,7 +23,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from build_data import read_ways, CLASSES, haversine   # noqa: E402
+from build_data import read_ways, CLASSES, haversine, drivable, replay_split, keep_piece   # noqa: E402
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'voice'))
 from build_voice import spoken_road   # noqa: E402
 
@@ -89,16 +89,8 @@ def main():
         pmap = array.array('i'); pmap.frombytes(open(pp, 'rb').read())
 
     opl = os.path.join(work, 'roads.opl')
-    def ok(tags, nodes):
-        return (tags.get('highway') in CLASSES and len(nodes) >= 2 and tags.get('access') not in ('no', 'private')
-                and tags.get('motor_vehicle') not in ('no', 'private') and tags.get('area') != 'yes')
-    use = {}
-    for _, tags, nodes in read_ways(opl):
-        if ok(tags, nodes):
-            for i, (nid, _, _) in enumerate(nodes):
-                use[nid] = use.get(nid, 0) + (2 if i in (0, len(nodes) - 1) else 1)
-    vertex_ids = {nid for nid, c in use.items() if c >= 2}
-    del use
+    ok = drivable
+    vertex_ids, blocked = replay_split(opl)
 
     strings = ['']; say = [['', '']]; index = {'': 0}
     def sid(ref, dref, dest):
@@ -128,7 +120,7 @@ def main():
             if nodes[i][0] in vertex_ids or i == len(nodes) - 1:
                 piece = nodes[start:i + 1]
                 length = sum(haversine(piece[k][1], piece[k][2], piece[k + 1][1], piece[k + 1][2]) for k in range(len(piece) - 1))
-                if piece[0][0] != piece[-1][0] or length > 1:
+                if keep_piece(piece, length, blocked):
                     sg = pmap[seg] if pmap is not None else seg
                     if sg >= 0 and seg % 1009 == 0 and len(piece) != shape_off[sg + 1] - shape_off[sg]:
                         sys.exit(f'segment {seg} does not line up with segments.bin; rebuild with build_data.py first')

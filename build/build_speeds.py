@@ -27,7 +27,7 @@ import time
 from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from build_data import read_ways, CLASSES, haversine   # noqa: E402
+from build_data import read_ways, CLASSES, haversine, drivable, replay_split, keep_piece   # noqa: E402
 
 CELL = 0.005          # degrees, KYTC spatial index
 MATCH_M = 20
@@ -51,20 +51,10 @@ def osm_mph(tag):
 
 def osm_limits(opl):
     """Replay build_data.py's way splitting; returns (mph per segment, shape point count per segment)."""
-    use = {}
-    def ok(tags, nodes):
-        return (tags.get('highway') in CLASSES and len(nodes) >= 2 and tags.get('access') not in ('no', 'private')
-                and tags.get('motor_vehicle') not in ('no', 'private') and tags.get('area') != 'yes')
-    for _, tags, nodes in read_ways(opl):
-        if not ok(tags, nodes):
-            continue
-        for i, (nid, _, _) in enumerate(nodes):
-            use[nid] = use.get(nid, 0) + (2 if i in (0, len(nodes) - 1) else 1)
-    vertex_ids = {nid for nid, c in use.items() if c >= 2}
-    del use
+    vertex_ids, blocked = replay_split(opl)
     mph = array.array('B'); npts = array.array('I')
     for _, tags, nodes in read_ways(opl):
-        if not ok(tags, nodes):
+        if not drivable(tags, nodes):
             continue
         limit = osm_mph(tags.get('maxspeed') or tags.get('maxspeed:forward'))
         start = 0
@@ -72,7 +62,7 @@ def osm_limits(opl):
             if nodes[i][0] in vertex_ids or i == len(nodes) - 1:
                 piece = nodes[start:i + 1]
                 length = sum(haversine(piece[k][1], piece[k][2], piece[k + 1][1], piece[k + 1][2]) for k in range(len(piece) - 1))
-                if piece[0][0] != piece[-1][0] or length > 1:
+                if keep_piece(piece, length, blocked):
                     mph.append(limit)
                     npts.append(len(piece))
                 start = i
