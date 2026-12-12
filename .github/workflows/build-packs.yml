@@ -1,6 +1,6 @@
 name: Build state packs
 
-# One detailed map pack per state (roads, addresses, businesses, exits, turn rules, portals onto the
+# One detailed map pack per state, reaching ~30 miles into its neighbours (roads, addresses, businesses, exits, turn rules, portals onto the
 # national backbone), each published as release pack-<state>; then packs.json (release 'packs'),
 # the list the phone's Map packs screen downloads from. Monthly after the backbone (1st) and
 # Kentucky (4th) builds, or by hand for some states.
@@ -35,7 +35,7 @@ jobs:
     timeout-minutes: 340
     strategy:
       fail-fast: false
-      max-parallel: 4          # gentle on Geofabrik (it refused connections at 6) and the Census servers
+      max-parallel: 3          # gentle on Geofabrik (it refused connections at 6; each job now fetches its neighbours too)
       matrix:
         state: ${{ fromJson(needs.plan.outputs.states) }}
     steps:

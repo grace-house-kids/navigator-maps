@@ -111,6 +111,14 @@ def main():
         if state not in FIPS:
             sys.exit(f'unknown state {state}')
         STATES = [state]
+    # --band <dir> (build/state_band.py's output): also the neighbours' extracts the band reaches, and the address
+    # ranges of the counties in it, so the pack works across the state line.
+    band = []
+    if '--band' in args:
+        i = args.index('--band'); bdir = args[i + 1]; del args[i:i + 2]
+        STATES = STATES + [n.strip() for n in open(os.path.join(bdir, 'neighbours.txt')) if n.strip()]
+        cf = os.path.join(bdir, 'counties.txt')
+        band = [c.strip() for c in open(cf) if c.strip()] if os.path.exists(cf) else []
     kytc_only = '--kytc-only' in args      # the national backbone: only Kentucky's limits (OSM has the rest)
     if kytc_only:
         args.remove('--kytc-only')
@@ -139,7 +147,7 @@ def main():
             raise SystemExit(f'{state}: md5 mismatch')
         print(f'  {state}: {os.path.getsize(pbf) / 1e6:.0f} MB', flush=True)
         return state, {'last_modified': headers.get('Last-Modified'), 'md5': want, 'bytes': os.path.getsize(pbf)}
-    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+    with concurrent.futures.ThreadPoolExecutor(2 if state else 4) as pool:
         info['osm'] = dict(pool.map(fetch_state, STATES))
 
     print('Census TIGER ADDRFEAT', flush=True)
@@ -152,8 +160,9 @@ def main():
             continue
         available = set(re.findall(rf'tl_{y}_(\d{{5}})_addrfeat\.zip', listing.decode()))
         if state:
-            counties = sorted(c for c in available if c.startswith(FIPS[state]))
-            if counties:
+            own = sorted(c for c in available if c.startswith(FIPS[state]))
+            if own:
+                counties = sorted(set(own) | {c for c in band if c in available})
                 break
             continue
         if sum(1 for c in counties if c in available) >= 0.9 * len(counties):
