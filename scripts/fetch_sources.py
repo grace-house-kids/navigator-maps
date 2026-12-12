@@ -2,6 +2,7 @@
 """Download the three data sources for a Kentucky map build into <dir>.
 
     python3 scripts/fetch_sources.py sources
+    python3 scripts/fetch_sources.py sources/backbone --kytc-only    (only <dir>/kytc, for the backbone)
 
   <dir>/osm/<state>.osm.pbf  OpenStreetMap extracts for Kentucky and its 7 neighbours (Geofabrik,
                              daily; md5-checked); build_all.sh merges them and cuts out the region
@@ -69,6 +70,36 @@ FIPS = {'alabama': '01', 'alaska': '02', 'arizona': '04', 'arkansas': '05', 'cal
         'vermont': '50', 'virginia': '51', 'washington': '53', 'west-virginia': '54', 'wisconsin': '55', 'wyoming': '56'}
 
 
+def fetch_kytc(out):
+    """KYTC state road speed limits → <out>/kytc/part_*.json (old pages removed first); returns the feature count."""
+    os.makedirs(os.path.join(out, 'kytc'), exist_ok=True)
+    for f in os.listdir(os.path.join(out, 'kytc')):
+        if f.startswith('part_'):
+            os.remove(os.path.join(out, 'kytc', f))
+    print('KYTC speed limits', flush=True)
+    offset = 0; total = 0
+    while True:
+        q = urllib.parse.urlencode({
+            'where': '1=1', 'outFields': 'RT_UNIQUE,RT_DESCR,BEGIN_MP,END_MP,SPEEDLIM,CNTY_NAME,OBJECTID',
+            'orderByFields': 'OBJECTID', 'resultOffset': offset, 'resultRecordCount': 1000,
+            'outSR': 4326, 'returnGeometry': 'true', 'f': 'json'})
+        body, _ = get(f'{KYTC}?{q}')
+        page = json.loads(body)
+        if 'error' in page:
+            sys.exit(f'KYTC error: {page["error"]}')
+        n = len(page.get('features', []))
+        if not n:
+            break
+        with open(os.path.join(out, 'kytc', f'part_{offset}.json'), 'wb') as f:
+            f.write(body)
+        total += n; offset += n
+        if n < 1000:
+            break
+    if total < 5000:
+        sys.exit(f'KYTC: only {total} features')
+    return total
+
+
 def main():
     global STATES
     args = sys.argv[1:]
@@ -80,8 +111,14 @@ def main():
         if state not in FIPS:
             sys.exit(f'unknown state {state}')
         STATES = [state]
+    kytc_only = '--kytc-only' in args      # the national backbone: only Kentucky's limits (OSM has the rest)
+    if kytc_only:
+        args.remove('--kytc-only')
     sys.argv[1:] = args
     out = sys.argv[1]
+    if kytc_only:
+        print(f'KYTC: {fetch_kytc(out):,} features', flush=True)
+        return
     os.makedirs(os.path.join(out, 'tiger'), exist_ok=True)
     os.makedirs(os.path.join(out, 'osm'), exist_ok=True)
     os.makedirs(os.path.join(out, 'kytc'), exist_ok=True)
@@ -149,28 +186,7 @@ def main():
         print(json.dumps(info, indent=1))
         return
 
-    print('KYTC speed limits', flush=True)
-    offset = 0; total = 0
-    while True:
-        q = urllib.parse.urlencode({
-            'where': '1=1', 'outFields': 'RT_UNIQUE,RT_DESCR,BEGIN_MP,END_MP,SPEEDLIM,CNTY_NAME,OBJECTID',
-            'orderByFields': 'OBJECTID', 'resultOffset': offset, 'resultRecordCount': 1000,
-            'outSR': 4326, 'returnGeometry': 'true', 'f': 'json'})
-        body, _ = get(f'{KYTC}?{q}')
-        page = json.loads(body)
-        if 'error' in page:
-            sys.exit(f'KYTC error: {page["error"]}')
-        n = len(page.get('features', []))
-        if not n:
-            break
-        with open(os.path.join(out, 'kytc', f'part_{offset}.json'), 'wb') as f:
-            f.write(body)
-        total += n; offset += n
-        if n < 1000:
-            break
-    if total < 5000:
-        sys.exit(f'KYTC: only {total} features')
-    info['kytc'] = {'features': total}
+    info['kytc'] = {'features': fetch_kytc(out)}
 
     json.dump(info, open(os.path.join(out, 'sources.json'), 'w'), indent=1)
     print(json.dumps(info, indent=1))

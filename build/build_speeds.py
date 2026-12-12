@@ -4,7 +4,8 @@
     python3 -I build/build_speeds.py out/kentucky [--kytc osm/kytc-speed]
 
 Run after build_data.py (same OSM extract; it replays the same way-splitting to line up with
-segments.bin and checks that it does).
+segments.bin and checks that it does). Also for the national backbone (build_backbone.sh), where
+_work/piece_seg.bin says which road pieces build_data.py --major kept.
 
 Sources, in order of preference:
   1. KYTC "State Road Speed Limits" (Kentucky Transportation Cabinet, CC0): official limits for all
@@ -95,12 +96,24 @@ def main():
         f.read(nseg + (4 - nseg % 4) % 4)
         def take(code, n):
             a = array.array(code); a.fromfile(f, n); return a
-        take('I', nseg); take('f', nseg); take('I', nseg); take('I', nseg)
+        take('I', nseg); seglen = take('f', nseg); take('I', nseg); take('I', nseg)
         shape_off = take('I', nseg + 1)
         shape = take('i', npts_total * 2)
 
     print('1. OSM maxspeed per road piece')
     osm, npts = osm_limits(os.path.join(out, '_work', 'roads.opl'))
+    # The backbone build (build_data.py --major) drops pieces that aren't joined to the rest: map the
+    # replayed pieces to the segments it kept.
+    pp = os.path.join(out, '_work', 'piece_seg.bin')
+    if os.path.exists(pp):
+        pmap = array.array('i'); pmap.frombytes(open(pp, 'rb').read())
+        if len(pmap) != len(osm):
+            sys.exit(f'segment mismatch: replay gave {len(osm)} pieces, piece_seg.bin has {len(pmap)}. Rebuild with build_data.py first.')
+        kept, kept_npts = array.array('B', bytes(nseg)), array.array('I', bytes(4 * nseg))
+        for p, s in enumerate(pmap):
+            if s >= 0:
+                kept[s] = osm[p]; kept_npts[s] = npts[p]
+        osm, npts = kept, kept_npts
     if len(osm) != nseg or any(npts[s] != shape_off[s + 1] - shape_off[s] for s in range(0, nseg, 997)):
         sys.exit(f'segment mismatch: replay gave {len(osm)} pieces, segments.bin has {nseg}. Rebuild with build_data.py first.')
     print(f'   {sum(1 for v in osm if v):,} pieces with an OSM limit')
@@ -142,7 +155,7 @@ def main():
                             continue
                         best, bd = lines[li][0], d
             return best
-        matched = changed = 0
+        matched = changed = mixed = 0; mixed_m = 0.0
         for s in range(nseg):
             a, b = shape_off[s], shape_off[s + 1]
             lat0, lon0 = shape[2 * a] / 1e6, shape[2 * a + 1] / 1e6
@@ -164,10 +177,13 @@ def main():
                 v, c = votes.most_common(1)[0]
                 if c * 2 >= len(picks):          # most of the piece lies along that KYTC line
                     matched += 1
+                    if len(votes) > 1:             # the state limit changes along the piece
+                        mixed += 1; mixed_m += seglen[s]
                     if limits[s] and limits[s] != v:
                         changed += 1
                     limits[s] = v
         print(f'   {matched:,} road pieces matched to state limits ({changed:,} differed from OSM; state wins)')
+        print(f'   {mixed:,} of them ({mixed_m / 1609.344:,.0f} mi) touch more than one state limit: the most common one is used')
 
     with open(os.path.join(out, 'speeds.bin'), 'wb') as f:
         f.write(struct.pack('<4sII', b'NAVL', 1, nseg))

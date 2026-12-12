@@ -23,6 +23,10 @@ osmium merge -O -o "$SRC/major.osh.pbf" "$SRC"/*-major.osm.pbf
 osmium time-filter -O -o "$OUT/major.osm.pbf" "$SRC/major.osh.pbf"
 rm -f "$SRC/major.osh.pbf"
 python3 -I build/build_data.py --major "$OUT/major.osm.pbf" "$OUT"
+# Speed limits (segp.bin carries them): OSM maxspeed, and Kentucky's official limits (KYTC) where they
+# match, the same as the Kentucky map, so the sign doesn't change where a route joins the backbone.
+python3 scripts/fetch_sources.py "$SRC" --kytc-only
+python3 -I build/build_speeds.py "$OUT" --kytc "$SRC/kytc"
 python3 -I build/build_exits.py "$OUT"
 cc -O2 -o build/ch/ch build/ch/ch.c
 build/ch/ch "$OUT/graph.bin" "$OUT/ch_edges.bin"
