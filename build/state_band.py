@@ -42,6 +42,40 @@ def write(path, text):
         f.write(text)
 
 
+def band_counties(gaz, code, near, ins, lat0, lon0, rows, cols):
+    """5-digit FIPS of the state's own counties and of every county whose centre is within `near` km of a cell of
+    the state. The Census county Gazetteer: a text file in a zip, columns separated by '|' (2025) or tabs (older)."""
+    out = []
+    with zipfile.ZipFile(gaz) as z:
+        name = next(f for f in z.namelist() if f.endswith('.txt'))
+        lines = io.TextIOWrapper(z.open(name), encoding='utf-8', errors='replace').read().splitlines()
+    sep = '|' if '|' in lines[0] else '\t'
+    head = [h.strip().lstrip('\ufeff') for h in lines[0].split(sep)]
+    iu, ig, ia, io_ = head.index('USPS'), head.index('GEOID'), head.index('INTPTLAT'), head.index('INTPTLONG')
+    for line in lines[1:]:
+        f = [x.strip() for x in line.split(sep)]
+        if len(f) <= max(iu, ig, ia, io_):
+            continue
+        if f[iu] == code:
+            out.append(f[ig]); continue
+        lat, lon = float(f[ia]), float(f[io_])
+        k = math.cos(math.radians(lat))
+        r, c = int((lat - lat0) / CELL), int((lon - lon0) / CELL)
+        dr = int(near / (CELL * 111)) + 1; dc = int(near / (CELL * 111 * k)) + 1
+        hit = False
+        for rr in range(max(0, r - dr), min(rows, r + dr + 1)):
+            for cc in range(max(0, c - dc), min(cols, c + dc + 1)):
+                if ins[rr][cc]:
+                    la, lo = lat0 + (rr + 0.5) * CELL, lon0 + (cc + 0.5) * CELL
+                    if ((la - lat) * 111) ** 2 + ((lo - lon) * 111 * k) ** 2 <= near * near:
+                        hit = True; break
+            if hit:
+                break
+        if hit:
+            out.append(f[ig])
+    return sorted(out)
+
+
 def main():
     state, km, out = sys.argv[1], float(sys.argv[2]), sys.argv[3]
     gaz = sys.argv[4] if len(sys.argv) > 4 else None
@@ -119,33 +153,11 @@ def main():
     # 5. Counties: the state's own, and every county whose centre is within km + 25 km of the state.
     counties = []
     if gaz and os.path.exists(gaz):
-        near = km + 25
-        with zipfile.ZipFile(gaz) as z:
-            name = next(f for f in z.namelist() if f.endswith('.txt'))
-            text = io.TextIOWrapper(z.open(name), encoding='latin-1')
-            head = next(text).rstrip('\r\n').split('\t')
-            iu, ig = head.index('USPS'), head.index('GEOID')
-            ia, io_ = [i for i, h in enumerate(head) if h.strip() in ('INTPTLAT', 'INTPTLONG')]
-            for line in text:
-                f = line.rstrip('\r\n').split('\t')
-                if len(f) <= max(iu, ig, ia, io_):
-                    continue
-                if f[iu] == code:
-                    counties.append(f[ig]); continue
-                lat, lon = float(f[ia]), float(f[io_])
-                r, c = int((lat - lat0) / CELL), int((lon - lon0) / CELL)
-                dr = int(near / (CELL * 111)) + 1; dc = int(near / (CELL * 111 * math.cos(math.radians(lat)))) + 1
-                hit = False
-                for rr in range(max(0, r - dr), min(rows, r + dr + 1)):
-                    for cc in range(max(0, c - dc), min(cols, c + dc + 1)):
-                        if ins[rr][cc]:
-                            la, lo = centre(rr, cc)
-                            if ((la - lat) * 111) ** 2 + ((lo - lon) * 111 * math.cos(math.radians(lat))) ** 2 <= near * near:
-                                hit = True; break
-                    if hit:
-                        break
-                if hit:
-                    counties.append(f[ig])
+        try:
+            counties = band_counties(gaz, code, km + 25, ins, lat0, lon0, rows, cols)
+        except Exception as e:  # noqa: BLE001 — the band's own addresses still come from OpenStreetMap
+            print(f'county list unreadable ({e}): the state\'s own counties only')
+            counties = []
     write(os.path.join(out, 'counties.txt'), ''.join(c + '\n' for c in sorted(counties)))
     area = cells * (CELL * 111) ** 2 * math.cos(math.radians((y0 + y1) / 2))
     print(f'{state}: {n} rings, ~{area / 1000:.0f} thousand km², neighbours {" ".join(neighbours) or "none"}'
